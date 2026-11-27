@@ -1,0 +1,139 @@
+import { readdir, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createConnection, createPool } from 'mysql2/promise'
+import { escapeId } from 'mysql2'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const expectedColumns = {
+  roles: ['id', 'name', 'description', 'is_system', 'created_at'],
+  users: ['id', 'username', 'email', 'password_hash', 'status', 'last_login_at', 'created_at', 'updated_at'],
+  user_roles: ['user_id', 'role_id', 'assigned_at'],
+  permissions: ['id', 'permission_key', 'description'],
+  role_permissions: ['role_id', 'permission_id'],
+  modules: ['id', 'slug', 'name', 'description', 'is_enabled', 'sort_order', 'created_at'],
+  services: ['id', 'slug', 'name', 'service_type', 'local_url', 'status', 'last_checked_at', 'created_at'],
+  settings: ['setting_key', 'setting_value', 'is_sensitive', 'updated_at'],
+  activity_logs: ['id', 'user_id', 'action', 'entity_type', 'entity_id', 'details', 'ip_address', 'created_at'],
+}
+
+function loadConfig() {
+  const missing = ['DB_HOST', 'DB_USER', 'DB_NAME'].filter((key) => !process.env[key]?.trim())
+  if (!Object.prototype.hasOwnProperty.call(process.env, 'DB_PASSWORD')) missing.push('DB_PASSWORD')
+  const portText = process.env.DB_PORT?.trim() || '3306'
+  if (!/^\d+$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) missing.push('DB_PORT')
+  if (missing.length) throw new Error(`Missing or invalid configuration: ${missing.join(', ')}`)
+
+  return {
+    host: process.env.DB_HOST.trim(),
+    port: Number(portText),
+    user: process.env.DB_USER.trim(),
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME.trim(),
+  }
+}
+
+function checksum(sql) {
+  return createHash('sha256').update(sql).digest('hex')
+}
+
+async function main() {
+  const config = loadConfig()
+  const bootstrap = await createConnection({
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    connectTimeout: 5_000,
+    charset: 'utf8mb4',
+  })
+  try {
+    await bootstrap.query(`CREATE DATABASE IF NOT EXISTS ${escapeId(config.database)} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`)
+  } finally {
+    await bootstrap.end()
+  }
+
+  const pool = createPool({
+    ...config,
+    waitForConnections: true,
+    connectionLimit: 4,
+    queueLimit: 0,
+    connectTimeout: 5_000,
+    charset: 'utf8mb4',
+    multipleStatements: false,
+  })
+
+  try {
+    await pool.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
+      version VARCHAR(120) NOT NULL PRIMARY KEY,
+      checksum CHAR(64) NOT NULL,
+      applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+
+    const schemaPath = join(root, 'backend', 'database', 'schema.sql')
+    const schemaSource = await readFile(schemaPath, 'utf8')
+    const baseline = schemaSource
+      .split(';')
+      .map((statement) => statement.trim())
+      .filter(Boolean)
+      .filter((statement) => !/^(CREATE\s+DATABASE|USE)\b/i.test(statement))
+      .join(';\n')
+    const futureDir = join(root, 'database', 'migrations')
+    const futureFiles = (await readdir(futureDir).catch(() => []))
+      .filter((file) => /^\d+_[a-z0-9_-]+\.sql$/i.test(file))
+      .sort((left, right) => left.localeCompare(right))
+    const migrations = [{ version: '001_core_schema', sql: baseline }]
+
+    for (const file of futureFiles) {
+      const version = file.replace(/\.sql$/i, '')
+      if (version === '001_core_schema') continue
+      migrations.push({ version, sql: await readFile(join(futureDir, file), 'utf8') })
+    }
+
+    for (const migration of migrations) {
+      const digest = checksum(migration.sql)
+      const [appliedRows] = await pool.execute(
+        'SELECT checksum FROM schema_migrations WHERE version = ?',
+        [migration.version],
+      )
+      if (appliedRows.length > 0) {
+        if (appliedRows[0].checksum !== digest) {
+          throw new Error(`Applied migration ${migration.version} has changed; add a new migration instead.`)
+        }
+        console.info(`[db:migrate] ${migration.version}: already applied`)
+        continue
+      }
+
+      const statements = migration.sql.split(';').map((statement) => statement.trim()).filter(Boolean)
+      for (const statement of statements) await pool.query(statement)
+      await pool.execute('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)', [migration.version, digest])
+      console.info(`[db:migrate] ${migration.version}: applied`)
+    }
+
+    const [columnRows] = await pool.execute(
+      'SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ?',
+      [config.database],
+    )
+    const existingColumns = new Map()
+    for (const row of columnRows) {
+      const columns = existingColumns.get(row.TABLE_NAME) ?? new Set()
+      columns.add(row.COLUMN_NAME)
+      existingColumns.set(row.TABLE_NAME, columns)
+    }
+    const missing = Object.entries(expectedColumns).flatMap(([table, columns]) =>
+      columns.filter((column) => !existingColumns.get(table)?.has(column)).map((column) => `${table}.${column}`),
+    )
+    if (missing.length) throw new Error(`Schema check failed; missing columns: ${missing.join(', ')}`)
+    console.info('[db:migrate] Schema tables and required columns verified. No existing rows were deleted.')
+  } finally {
+    await pool.end()
+  }
+}
+
+main().catch((error) => {
+  const code = error && typeof error === 'object' && 'code' in error ? ` (${String(error.code)})` : ''
+  const message = error instanceof Error ? error.message : 'Unknown migration error.'
+  console.error(`[db:migrate] Failed${code}: ${message}`)
+  process.exitCode = 1
+})

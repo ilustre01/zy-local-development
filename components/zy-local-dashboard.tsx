@@ -8,7 +8,7 @@ import {
   HardDrive, Headphones, LayoutDashboard, LockKeyhole, Menu, Monitor, Network,
   Package, Search, Settings2, ShieldCheck, Signal, Sparkles, Wifi, X,
 } from 'lucide-react'
-import { fetchZyJson, type ZyHealth, type ZyModuleResponse, zyApiBase, zyApiConfigured } from '@/lib/zy-api'
+import { fetchZyJson, type ZyHealth, type ZyModuleResponse } from '@/lib/zy-api'
 
 type ModuleItem = { slug: string; name: string; description: string; icon: typeof LayoutDashboard; href: string }
 const modules: ModuleItem[] = [
@@ -35,10 +35,8 @@ export function ZyLocalDashboard() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const [filter, setFilter] = useState('Todos')
-  const healthUrl = zyApiConfigured ? `${zyApiBase}/api/health` : null
-  const modulesUrl = zyApiConfigured ? `${zyApiBase}/api/modules` : null
-  const { data: health, error: healthError, isLoading: healthLoading } = useSWR<ZyHealth>(healthUrl, fetchZyJson, { refreshInterval: 30000, revalidateOnFocus: true })
-  const { data: moduleResponse, error: moduleError, isLoading: modulesLoading } = useSWR<ZyModuleResponse>(modulesUrl, fetchZyJson, { refreshInterval: 30000, revalidateOnFocus: true })
+  const { data: health, error: healthError, isLoading: healthLoading } = useSWR<ZyHealth>('/api/health', fetchZyJson, { refreshInterval: 30000, revalidateOnFocus: true })
+  const { data: moduleResponse, error: moduleError, isLoading: modulesLoading } = useSWR<ZyModuleResponse>('/api/modules', fetchZyJson, { refreshInterval: 30000, revalidateOnFocus: true })
   const moduleCatalog = useMemo(() => moduleResponse?.data
     .filter((record) => record.is_enabled === true || record.is_enabled === 1)
     .map((record) => ({
@@ -47,30 +45,28 @@ export function ZyLocalDashboard() {
       description: record.description ?? 'Módulo local',
       icon: moduleIcons[record.slug] ?? Blocks,
       href: record.name.replace(/^ZY\s*/i, ''),
-    })) ?? modules, [moduleResponse])
+    })) ?? [], [moduleResponse])
   const filteredModules = useMemo(() => moduleCatalog.filter((module) =>
     `${module.name} ${module.description}`.toLowerCase().includes(query.toLowerCase())
     && (filter === 'Todos' || (filter === 'Multimedia' ? ['cinema', 'music'].includes(module.slug) : ['games', 'apps', 'web'].includes(module.slug)))
   ), [moduleCatalog, query, filter])
-  const databaseStatus = !zyApiConfigured
-    ? { value: 'No configurada', note: 'Define NEXT_PUBLIC_ZY_API_URL', tone: 'blue' }
-    : healthLoading
-      ? { value: 'Comprobando', note: 'Consultando PHP y MariaDB', tone: 'blue' }
-      : health?.database === 'connected'
-        ? { value: 'Conectada', note: 'API PHP responde correctamente', tone: 'green' }
-        : { value: 'Sin conexión', note: healthError?.message ?? 'Servicio local no disponible', tone: 'violet' }
+  const databaseStatus = healthLoading
+    ? { value: 'Comprobando', note: 'Consultando MySQL desde Next.js', tone: 'blue' }
+    : health?.database === 'connected'
+      ? { value: 'Conectada', note: 'Conexión y esquema verificados', tone: 'green' }
+      : health?.database === 'schema_incomplete'
+        ? { value: 'Esquema incompleto', note: health.message, tone: 'violet' }
+        : { value: 'Sin verificar', note: health?.message ?? healthError?.message ?? 'Servicio de diagnóstico no disponible', tone: 'violet' }
   const statusCards = [
     { title: 'Base de datos', ...databaseStatus, icon: Database },
     { title: 'Servicios', value: 'Sin verificar', note: 'No hay monitor de servicios conectado', icon: Activity, tone: 'violet' },
     { title: 'Almacenamiento', value: 'Sin verificar', note: 'No hay agente de Windows conectado', icon: HardDrive, tone: 'green' },
   ]
-  const moduleSourceNote = !zyApiConfigured
-    ? 'Vista del catálogo inicial; configura la URL para leer módulos desde MariaDB.'
-    : moduleError
-      ? 'No se pudo cargar el catálogo desde la API PHP.'
-      : modulesLoading
-        ? 'Consultando el catálogo de MariaDB…'
-        : moduleResponse ? 'Catálogo cargado desde la base de datos local.' : 'No hay módulos disponibles.'
+  const moduleSourceNote = moduleError
+    ? 'No se pudo cargar el catálogo desde la base de datos.'
+    : modulesLoading
+      ? 'Consultando el catálogo de MariaDB…'
+      : moduleResponse ? 'Catálogo cargado desde la base de datos local.' : 'No hay módulos disponibles.'
 
   const selectModule = (name: string) => {
     setActive(name)
@@ -111,7 +107,7 @@ export function ZyLocalDashboard() {
           <section className="section-head"><div><div className="section-kicker">TU ECOSISTEMA</div><h2>Módulos de la plataforma</h2><p>{moduleSourceNote}</p></div><button className="text-link" onClick={() => selectModule('Control')}>Administrar módulos <ArrowUpRight size={14} /></button></section>
           <div className="filter-row" role="group" aria-label="Filtrar módulos">{['Todos', 'Multimedia', 'Aplicaciones'].map((item) => <button className={`filter-chip ${filter === item ? 'active' : ''}`} key={item} onClick={() => setFilter(item)}>{item}</button>)}<span className="module-count">{filteredModules.length} MÓDULOS</span></div>
           <section className="module-grid" aria-label="Módulos disponibles">{filteredModules.length > 0 ? filteredModules.map(({ name, description, icon: Icon, href }) => <button className="module-card" key={name} onClick={() => selectModule(href)}><span className="module-icon"><Icon size={18} strokeWidth={1.8} /></span><span className="module-card-copy"><strong>{name}</strong><small>{description}</small></span><span className="module-launch"><ArrowUpRight size={14} /></span></button>) : <p className="module-empty">No hay módulos que coincidan con esta búsqueda o filtro.</p>}</section>
-          <section className="bottom-grid"><article className="activity-panel"><div className="panel-heading"><div><div className="section-kicker">ESTADO DEL SISTEMA</div><h3>Actividad reciente</h3></div><button className="panel-action" onClick={() => setNotice('El agente local todavía no ha enviado actividad.')}>Ver registro <ArrowUpRight size={13} /></button></div><div className="empty-state"><span className="empty-icon"><Activity size={17} /></span><div><strong>Esperando al agente local</strong><p>La actividad aparecerá cuando el portal se conecte con el servicio de Windows.</p></div><span className="waiting-pill"><i /> SIN DATOS</span></div></article><article className="quick-panel"><div className="section-kicker">ACCESO RÁPIDO</div><h3>Tu espacio privado</h3><p>Los datos del servidor se mostrarán después de completar la instalación local.</p><div className="quick-row"><span className="quick-icon"><LockKeyhole size={15} /></span><span>Autenticación</span><span className="quick-value muted-value">Pendiente</span></div><div className="quick-row"><span className="quick-icon"><Signal size={15} /></span><span>Conectividad</span><span className="quick-value muted-value">Pendiente</span></div></article></section>
+          <section className="bottom-grid"><article className="activity-panel"><div className="panel-heading"><div><div className="section-kicker">ESTADO DEL SISTEMA</div><h3>Actividad reciente</h3></div><button className="panel-action" onClick={() => setNotice('El agente local todavía no ha enviado actividad.')}>Ver registro <ArrowUpRight size={13} /></button></div><div className="empty-state"><span className="empty-icon"><Activity size={17} /></span><div><strong>Esperando al agente local</strong><p>La actividad aparecerá cuando el portal se conecte con el servicio de Windows.</p></div><span className="waiting-pill"><i /> SIN DATOS</span></div></article><article className="quick-panel"><div className="section-kicker">ACCESO RÁPIDO</div><h3>Tu espacio privado</h3><p>Los datos del servidor se mostrarán después de completar la instalación local.</p><a href="/diagnostics" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">Diagnóstico de conexión <ArrowUpRight size={13} /></a><div className="quick-row"><span className="quick-icon"><LockKeyhole size={15} /></span><span>Autenticación</span><span className="quick-value muted-value">Pendiente</span></div><div className="quick-row"><span className="quick-icon"><Signal size={15} /></span><span>Conectividad</span><span className="quick-value muted-value">Pendiente</span></div></article></section>
           <footer className="footer"><span><span className="footer-mark">ZY</span> ZY LOCAL <span className="footer-copy">Tu mundo digital privado.</span></span><span className="footer-right"><span className="footer-status" /> FUNCIONAMIENTO LOCAL <span className="footer-version">v0.1 · PREPARACIÓN</span></span></footer>
         </div>
       </main>

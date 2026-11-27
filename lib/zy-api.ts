@@ -6,16 +6,25 @@ export type ZyModuleRecord = {
 }
 
 export type ZyHealth = {
-  status: 'ok'
-  database: 'connected'
+  status: 'ok' | 'error'
+  database: 'connected' | 'misconfigured' | 'database_missing' | 'schema_incomplete' | 'access_denied' | 'server_unreachable' | 'query_failed'
+  message: string
+  missingConfigKeys?: string[]
+  checks?: {
+    server: string
+    database: string
+    query: string
+    tables: string
+  }
+  tableCount?: number
+  missingTables?: string[]
+  missingColumns?: Record<string, string[]>
+  checkedAt?: string
 }
 
 export type ZyModuleResponse = {
   data: ZyModuleRecord[]
 }
-
-export const zyApiBase = (process.env.NEXT_PUBLIC_ZY_API_URL ?? '').replace(/\/+$/, '')
-export const zyApiConfigured = zyApiBase.length > 0
 
 export async function fetchZyJson<T>(url: string): Promise<T> {
   const response = await fetch(url, {
