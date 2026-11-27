@@ -4,7 +4,8 @@ declare(strict_types=1);
 namespace ZyLocal\Database;
 
 use PDO;
-use PDOException;
+use RuntimeException;
+use ZyLocal\Config\Environment;
 
 final class Connection
 {
@@ -16,17 +17,23 @@ final class Connection
             return self::$pdo;
         }
 
-        $host = getenv('ZY_DB_HOST') ?: '127.0.0.1';
-        $port = getenv('ZY_DB_PORT') ?: '3306';
-        $database = getenv('ZY_DB_NAME') ?: 'zy_local';
-        $username = getenv('ZY_DB_USER') ?: 'root';
-        $password = getenv('ZY_DB_PASSWORD');
+        $host = self::requiredEnvironment('ZY_DB_HOST');
+        $port = self::requiredEnvironment('ZY_DB_PORT');
+        $database = self::requiredEnvironment('ZY_DB_NAME');
+        $username = self::requiredEnvironment('ZY_DB_USER');
+        $password = self::requiredEnvironment('ZY_DB_PASSWORD', allowEmpty: true);
 
-        if ($password === false) {
-            throw new PDOException('Database credentials are not configured.');
+        if (!preg_match('/^[a-zA-Z0-9.-]+$/', $host)) {
+            throw new RuntimeException('ZY_DB_HOST contains invalid characters.');
+        }
+        if (!ctype_digit($port) || (int) $port < 1 || (int) $port > 65535) {
+            throw new RuntimeException('ZY_DB_PORT must be between 1 and 65535.');
+        }
+        if (!preg_match('/^[a-zA-Z0-9_]+$/', $database)) {
+            throw new RuntimeException('ZY_DB_NAME contains invalid characters.');
         }
 
-        $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $host, $port, $database);
+        $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, (int) $port, $database);
         self::$pdo = new PDO($dsn, $username, $password, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -34,5 +41,15 @@ final class Connection
         ]);
 
         return self::$pdo;
+    }
+
+    private static function requiredEnvironment(string $name, bool $allowEmpty = false): string
+    {
+        $value = Environment::get($name);
+        if ($value === null || (!$allowEmpty && trim($value) === '')) {
+            throw new RuntimeException(sprintf('Required database setting %s is missing.', $name));
+        }
+
+        return $value;
     }
 }

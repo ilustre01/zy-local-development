@@ -7,8 +7,11 @@ use PDO;
 
 final class ModuleRepository
 {
-    public function __construct(private readonly PDO $pdo)
+    private PDO $pdo;
+
+    public function __construct(PDO $pdo)
     {
+        $this->pdo = $pdo;
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -19,6 +22,11 @@ final class ModuleRepository
         );
         $statement->execute(['enabled' => 1]);
 
-        return $statement->fetchAll();
+        $modules = $statement->fetchAll();
+
+        return array_map(static function (array $module): array {
+            $module['is_enabled'] = (bool) $module['is_enabled'];
+            return $module;
+        }, $modules);
     }
 }

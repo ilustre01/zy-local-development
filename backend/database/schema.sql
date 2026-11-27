@@ -94,6 +94,41 @@ INSERT IGNORE INTO roles (name, description, is_system) VALUES
     ('user', 'Usuario de la red local', TRUE),
     ('guest', 'Acceso limitado de invitado', TRUE);
 
+INSERT IGNORE INTO permissions (permission_key, description) VALUES
+    ('modules.read', 'Consultar el catálogo de módulos'),
+    ('services.read', 'Consultar el estado de servicios locales'),
+    ('services.manage', 'Administrar servicios locales'),
+    ('users.read', 'Consultar cuentas locales'),
+    ('users.manage', 'Administrar cuentas y roles'),
+    ('settings.manage', 'Modificar la configuración local'),
+    ('activity.read', 'Consultar el registro de actividad'),
+    ('files.read', 'Consultar archivos autorizados'),
+    ('files.manage', 'Administrar archivos autorizados'),
+    ('apps.manage', 'Administrar aplicaciones locales');
+
+INSERT IGNORE INTO role_permissions (role_id, permission_id)
+SELECT roles.id, permissions.id
+FROM roles CROSS JOIN permissions
+WHERE roles.name = 'primary_admin';
+
+INSERT IGNORE INTO role_permissions (role_id, permission_id)
+SELECT roles.id, permissions.id
+FROM roles CROSS JOIN permissions
+WHERE roles.name = 'secondary_admin'
+  AND permissions.permission_key IN ('modules.read', 'services.read', 'services.manage', 'activity.read', 'files.read', 'files.manage', 'apps.manage');
+
+INSERT IGNORE INTO role_permissions (role_id, permission_id)
+SELECT roles.id, permissions.id
+FROM roles CROSS JOIN permissions
+WHERE roles.name = 'user'
+  AND permissions.permission_key IN ('modules.read', 'files.read');
+
+INSERT IGNORE INTO role_permissions (role_id, permission_id)
+SELECT roles.id, permissions.id
+FROM roles CROSS JOIN permissions
+WHERE roles.name = 'guest'
+  AND permissions.permission_key = 'modules.read';
+
 INSERT IGNORE INTO modules (slug, name, description, sort_order) VALUES
     ('home', 'ZY Home', 'Panel principal', 1),
     ('games', 'ZY Games', 'Juegos y servidores LAN', 2),
