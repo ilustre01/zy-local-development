@@ -18,17 +18,22 @@ export class DatabaseConfigurationError extends Error {
 
 type GlobalWithPool = typeof globalThis & { zyLocalMysqlPool?: Pool }
 
+export function isLocalDatabaseHost(host: string): boolean {
+  return /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i.test(host.trim())
+}
+
 export function getDatabaseConfig(): DatabaseConfig {
   const missingKeys: string[] = []
-  const host = process.env.DB_HOST?.trim()
-  const user = process.env.DB_USER?.trim()
-  const database = process.env.DB_NAME?.trim()
+  const localDevelopment = process.env.VERCEL !== '1'
+  const host = process.env.DB_HOST?.trim() || (localDevelopment ? 'localhost' : undefined)
+  const user = process.env.DB_USER?.trim() || (localDevelopment ? 'root' : undefined)
+  const database = process.env.DB_NAME?.trim() || (localDevelopment ? 'zy_local_db' : undefined)
   const portValue = process.env.DB_PORT?.trim() || '3306'
 
   if (!host) missingKeys.push('DB_HOST')
   if (!user) missingKeys.push('DB_USER')
   if (!database) missingKeys.push('DB_NAME')
-  if (!Object.prototype.hasOwnProperty.call(process.env, 'DB_PASSWORD')) {
+  if (!localDevelopment && !Object.prototype.hasOwnProperty.call(process.env, 'DB_PASSWORD')) {
     missingKeys.push('DB_PASSWORD')
   }
   if (!/^\d+$/.test(portValue) || Number(portValue) < 1 || Number(portValue) > 65535) {
@@ -43,7 +48,7 @@ export function getDatabaseConfig(): DatabaseConfig {
     host: host!,
     port: Number(portValue),
     user: user!,
-    password: process.env.DB_PASSWORD!,
+    password: process.env.DB_PASSWORD ?? '',
     database: database!,
   }
 }

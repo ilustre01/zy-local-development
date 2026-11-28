@@ -48,6 +48,17 @@ export const auth = betterAuth({
   },
   databaseHooks: {
     user: {
+      delete: {
+        before: async (user) => {
+          const [rows] = await pool.execute<(RowDataPacket & { protected: number })[]>(
+            `SELECT 1 AS protected FROM auth_user_roles
+             INNER JOIN roles ON roles.id = auth_user_roles.role_id
+             WHERE auth_user_roles.user_id = ? AND roles.name = 'SUPER_ADMIN' LIMIT 1`,
+            [user.id],
+          )
+          return rows.length === 0
+        },
+      },
       create: {
         after: async (user) => {
           const connection = await pool.getConnection()
@@ -60,14 +71,28 @@ export const auth = betterAuth({
               throw new Error('The authentication bootstrap row is missing.')
             }
 
+            const configuredOwnerEmail = process.env.ZY_MASTER_ADMIN_EMAIL?.trim().toLowerCase()
             const isFirstUser = !Boolean(bootstrapRows[0].initialized)
+              && Boolean(configuredOwnerEmail)
+              && user.email.toLowerCase() === configuredOwnerEmail
+            const roleName = isFirstUser ? 'SUPER_ADMIN' : 'USER'
             const [assignment] = await connection.execute<ResultSetHeader>(
               'INSERT INTO auth_user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name = ?',
-              [user.id, isFirstUser ? 'primary_admin' : 'user'],
+              [user.id, roleName],
             )
             if (assignment.affectedRows !== 1) {
               throw new Error('The default authentication role could not be assigned.')
             }
+
+            await connection.execute(
+              'INSERT INTO admin_user_controls (user_id, status) VALUES (?, ?)',
+              [user.id, 'active'],
+            )
+            await connection.execute(
+              `INSERT INTO admin_audit_logs (actor_user_id, actor_email, action, entity_type, entity_id, details)
+               VALUES (?, ?, ?, ?, ?, JSON_OBJECT(?, ?))`,
+              [user.id, user.email, 'account.created', 'user', user.id, 'initialRole', roleName],
+            )
 
             if (isFirstUser) {
               await connection.execute(
@@ -83,6 +108,41 @@ export const auth = betterAuth({
           } finally {
             connection.release()
           }
+        },
+      },
+    },
+    session: {
+      create: {
+        before: async (session) => {
+          const [rows] = await pool.execute<(RowDataPacket & { status: string })[]>(
+            'SELECT status FROM admin_user_controls WHERE user_id = ? LIMIT 1',
+            [session.userId],
+          )
+          if (rows[0]?.status === 'suspended') return false
+        },
+        after: async (session) => {
+          const [users] = await pool.execute<(RowDataPacket & { email: string })[]>(
+            'SELECT email FROM `user` WHERE id = ? LIMIT 1',
+            [session.userId],
+          )
+          await pool.execute(
+            `INSERT INTO admin_audit_logs (actor_user_id, actor_email, action, entity_type, entity_id)
+             VALUES (?, ?, 'auth.session.created', 'session', ?)`,
+            [session.userId, users[0]?.email ?? null, session.id],
+          )
+        },
+      },
+      delete: {
+        after: async (session) => {
+          const [users] = await pool.execute<(RowDataPacket & { email: string })[]>(
+            'SELECT email FROM `user` WHERE id = ? LIMIT 1',
+            [session.userId],
+          )
+          await pool.execute(
+            `INSERT INTO admin_audit_logs (actor_user_id, actor_email, action, entity_type, entity_id)
+             VALUES (?, ?, 'auth.session.deleted', 'session', ?)`,
+            [session.userId, users[0]?.email ?? null, session.id],
+          )
         },
       },
     },

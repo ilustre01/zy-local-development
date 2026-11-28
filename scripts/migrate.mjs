@@ -7,6 +7,17 @@ import { escapeId } from 'mysql2'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const expectedColumns = {
+  user: ['id', 'name', 'email', 'emailVerified', 'createdAt', 'updatedAt', 'username', 'displayUsername'],
+  session: ['id', 'expiresAt', 'token', 'userId'],
+  account: ['id', 'accountId', 'providerId', 'userId', 'password'],
+  verification: ['id', 'identifier', 'value', 'expiresAt'],
+  auth_bootstrap: ['singleton_id', 'initialized'],
+  auth_user_roles: ['user_id', 'role_id', 'assigned_by', 'assigned_at'],
+  admin_user_controls: ['user_id', 'status', 'updated_by', 'updated_at'],
+  admin_user_permissions: ['user_id', 'permission_id', 'granted_by', 'granted_at'],
+  admin_user_modules: ['user_id', 'module_id', 'granted_by', 'granted_at'],
+  admin_audit_logs: ['id', 'actor_user_id', 'actor_email', 'action', 'entity_type', 'entity_id', 'result', 'details', 'created_at'],
+  admin_applications: ['id', 'name', 'app_type', 'url', 'status', 'created_at', 'updated_at'],
   roles: ['id', 'name', 'description', 'is_system', 'created_at'],
   users: ['id', 'username', 'email', 'password_hash', 'status', 'last_login_at', 'created_at', 'updated_at'],
   user_roles: ['user_id', 'role_id', 'assigned_at'],
