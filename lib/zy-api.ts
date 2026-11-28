@@ -6,19 +6,33 @@ export type ZyModuleRecord = {
 }
 
 export type ZyHealth = {
-  status: 'ok' | 'error'
-  database: 'connected' | 'misconfigured' | 'database_missing' | 'schema_incomplete' | 'access_denied' | 'server_unreachable' | 'query_failed'
+  status: 'ok' | 'error' | 'setup_required'
+  database: string
   message: string
+  configuredDatabase?: string
+  databaseName?: string | null
+  ownerConfigured?: boolean
+  initialization?: string
   missingConfigKeys?: string[]
   checks?: {
     server: string
     database: string
     query: string
     tables: string
+    migrations?: string
+    initialization?: string
   }
   tableCount?: number
+  tables?: string[]
   missingTables?: string[]
   missingColumns?: Record<string, string[]>
+  migrations?: {
+    status: string
+    count: number | null
+    applied: string[]
+    pending: string[]
+  }
+  superAdminExists?: boolean | null
   checkedAt?: string
 }
 

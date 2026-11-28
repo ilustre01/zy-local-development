@@ -5,7 +5,10 @@ import { DatabaseConfigurationError, getDatabaseConfig, getDatabasePool, isLocal
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+const requiredMigrations = ['001_core_schema', '002_master_admin']
+
 const expectedColumns: Record<string, string[]> = {
+  schema_migrations: ['version', 'checksum', 'applied_at'],
   user: ['id', 'name', 'email', 'emailVerified', 'createdAt', 'updatedAt', 'username', 'displayUsername'],
   session: ['id', 'expiresAt', 'token', 'userId'],
   account: ['id', 'accountId', 'providerId', 'userId', 'password'],
@@ -58,23 +61,39 @@ export async function GET() {
         database: 'misconfigured',
         message: 'Completa las variables DB_* del servidor. DB_PASSWORD puede quedar vacía solo si XAMPP realmente no tiene contraseña.',
         missingConfigKeys: error.missingKeys,
-        checks: { server: 'not_checked', database: 'not_checked', query: 'not_checked', tables: 'not_checked' },
+        configuredDatabase: process.env.DB_NAME?.trim() || (process.env.VERCEL === '1' ? null : 'zy_local_db'),
+        databaseName: null,
+        ownerConfigured: Boolean(process.env.ZY_MASTER_ADMIN_EMAIL?.trim()),
+        initialization: 'not_checked',
+        checks: { server: 'not_checked', database: 'not_checked', query: 'not_checked', tables: 'not_checked', migrations: 'not_checked', initialization: 'not_checked' },
+        tableCount: 0,
+        tables: [],
         missingTables: [],
         missingColumns: {},
+        migrations: { status: 'not_checked', count: null, applied: [], pending: [] },
+        superAdminExists: null,
         checkedAt,
       })
     }
     return response({ status: 'error', database: 'query_failed', message: 'No se pudo validar la configuración.', checkedAt })
   }
 
-  if (process.env.VERCEL === '1' && isLocalDatabaseHost(config.host)) {
+  if (process.env.VERCEL === '1' || !isLocalDatabaseHost(config.host)) {
     return response({
       status: 'error',
       database: 'local_database_unavailable',
-      message: 'La base XAMPP en localhost solo es accesible desde el PC donde se ejecuta Next.js. El runtime de Vercel no puede alcanzar ese equipo; ejecuta ZY LOCAL localmente. No se abrieron puertos ni se crearon túneles.',
-      checks: { server: 'not_reachable_from_vercel', database: 'not_checked', query: 'not_checked', tables: 'not_checked' },
+      message: 'El diagnóstico solo permite MySQL en localhost desde Next.js local. Vercel y los hosts externos se bloquean sin intentar conexión; ejecuta la comprobación junto a XAMPP.',
+      configuredDatabase: config.database,
+      databaseName: null,
+      ownerConfigured: Boolean(process.env.ZY_MASTER_ADMIN_EMAIL?.trim()),
+      initialization: 'not_checked',
+      checks: { server: 'not_checked', database: 'not_checked', query: 'not_checked', tables: 'not_checked', migrations: 'not_checked', initialization: 'not_checked' },
+      tableCount: 0,
+      tables: [],
       missingTables: [],
       missingColumns: {},
+      migrations: { status: 'not_checked', count: null, applied: [], pending: [] },
+      superAdminExists: null,
       checkedAt,
     })
   }
@@ -100,16 +119,26 @@ export async function GET() {
         status: 'error',
         database: 'database_missing',
         message: 'El servidor MySQL responde, pero la base de datos configurada no existe o no es visible para este usuario.',
-        checks: { server: 'connected', database: 'missing', query: 'passed', tables: 'not_checked' },
+        configuredDatabase: config.database,
+        databaseName: null,
+        ownerConfigured: Boolean(process.env.ZY_MASTER_ADMIN_EMAIL?.trim()),
+        initialization: 'not_checked',
+        checks: { server: 'connected', database: 'missing', query: 'passed', tables: 'not_checked', migrations: 'not_checked', initialization: 'not_checked' },
         tableCount: 0,
+        tables: [],
         missingTables: Object.keys(expectedColumns),
         missingColumns: {},
+        migrations: { status: 'not_checked', count: null, applied: [], pending: requiredMigrations },
+        superAdminExists: null,
         checkedAt,
       })
     }
 
     const pool = getDatabasePool()
     await pool.execute('SELECT 1')
+    const [serverRows] = await pool.execute<(RowDataPacket & { database: string | null })[]>(
+      'SELECT DATABASE() AS `database`',
+    )
     const [tableRows] = await pool.execute<RowDataPacket[]>(
       'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = ?',
       ['BASE TABLE'],
@@ -131,18 +160,90 @@ export async function GET() {
         .map(([table, columns]) => [table, columns.filter((column) => !columnsByTable.get(table)?.has(column))])
         .filter(([, columns]) => (columns as string[]).length > 0),
     )
-    const schemaComplete = missingTables.length === 0 && Object.keys(missingColumns).length === 0
+    const databaseName = String(serverRows[0]?.database ?? '') || null
+    const databaseMatchesConfig = databaseName === config.database
+    const tablesComplete = missingTables.length === 0 && Object.keys(missingColumns).length === 0
+    const migrationColumnsReady = ['version', 'checksum', 'applied_at'].every((column) => columnsByTable.get('schema_migrations')?.has(column))
+    let appliedMigrations: string[] = []
+    let migrationCount: number | null = null
+    let migrationStatus = !tableNames.has('schema_migrations') ? 'table_missing' : 'incomplete'
+    if (migrationColumnsReady) {
+      const [migrationRows] = await pool.execute<(RowDataPacket & { version: string })[]>(
+        'SELECT version FROM schema_migrations ORDER BY version',
+      )
+      appliedMigrations = migrationRows.map((row) => String(row.version))
+      migrationCount = appliedMigrations.length
+      migrationStatus = requiredMigrations.every((version) => appliedMigrations.includes(version)) ? 'current' : 'pending'
+    }
+    const pendingMigrations = requiredMigrations.filter((version) => !appliedMigrations.includes(version))
+
+    let initialization = 'not_checked'
+    let superAdminExists: boolean | null = null
+    const bootstrapColumnsReady = ['auth_bootstrap', 'auth_user_roles', 'roles'].every((table) => tableNames.has(table))
+      && ['singleton_id', 'initialized'].every((column) => columnsByTable.get('auth_bootstrap')?.has(column))
+      && ['user_id', 'role_id'].every((column) => columnsByTable.get('auth_user_roles')?.has(column))
+      && ['id', 'name'].every((column) => columnsByTable.get('roles')?.has(column))
+    if (bootstrapColumnsReady) {
+      const [bootstrapRows] = await pool.execute<(RowDataPacket & {
+        initialized: number | boolean
+        super_admin_exists: number | boolean
+      })[]>(
+        `SELECT auth_bootstrap.initialized,
+          EXISTS(SELECT 1 FROM auth_user_roles
+            INNER JOIN roles ON roles.id = auth_user_roles.role_id
+            WHERE roles.name = 'SUPER_ADMIN') AS super_admin_exists
+         FROM auth_bootstrap WHERE singleton_id = 1`,
+      )
+      if (!bootstrapRows.length) {
+        initialization = 'bootstrap_row_missing'
+      } else {
+        superAdminExists = Boolean(bootstrapRows[0].super_admin_exists)
+        initialization = Boolean(bootstrapRows[0].initialized)
+          ? (superAdminExists ? 'initialized' : 'inconsistent_no_super_admin')
+          : (superAdminExists ? 'inconsistent_super_admin_exists' : 'pending_owner')
+      }
+    }
+
+    const ownerConfigured = Boolean(process.env.ZY_MASTER_ADMIN_EMAIL?.trim())
+    const ready = databaseMatchesConfig && tablesComplete && migrationStatus === 'current'
+      && !initialization.startsWith('inconsistent') && initialization !== 'bootstrap_row_missing'
+    const status = !ready ? 'error' : initialization === 'pending_owner' ? 'setup_required' : 'ok'
+    const message = !databaseMatchesConfig
+      ? 'La conexión seleccionó una base distinta de DB_NAME. Reinicia Next.js después de corregir la configuración local.'
+      : !tablesComplete
+        ? 'La conexión funciona, pero faltan tablas o columnas. Ejecuta las migraciones y vuelve a comprobar.'
+        : migrationStatus !== 'current'
+          ? 'El esquema existe, pero hay migraciones pendientes o incompletas.'
+          : initialization === 'pending_owner'
+            ? ownerConfigured
+              ? 'La base está lista. Registra o inicia sesión con el correo propietario para inicializar SUPER_ADMIN.'
+              : 'La base está lista, pero falta configurar ZY_MASTER_ADMIN_EMAIL antes de crear SUPER_ADMIN.'
+            : initialization.startsWith('inconsistent') || initialization === 'bootstrap_row_missing'
+              ? 'El estado de inicialización de SUPER_ADMIN es inconsistente; revisa las migraciones y los registros de autenticación.'
+              : 'Conexión, esquema y estado de autenticación verificados.'
 
     return response({
-      status: schemaComplete ? 'ok' : 'error',
-      database: schemaComplete ? 'connected' : 'schema_incomplete',
-      message: schemaComplete
-        ? 'Conexión y tablas requeridas verificadas.'
-        : 'La conexión funciona, pero faltan tablas o columnas. Ejecuta las migraciones y vuelve a comprobar.',
-      checks: { server: 'connected', database: 'exists', query: 'passed', tables: schemaComplete ? 'ready' : 'incomplete' },
+      status,
+      database: databaseMatchesConfig ? 'connected' : 'database_mismatch',
+      message,
+      configuredDatabase: config.database,
+      databaseName,
+      ownerConfigured,
+      initialization,
+      checks: {
+        server: 'connected',
+        database: databaseMatchesConfig ? 'exists' : 'mismatch',
+        query: 'passed',
+        tables: tablesComplete ? 'ready' : 'incomplete',
+        migrations: migrationStatus,
+        initialization,
+      },
       tableCount: tableNames.size,
+      tables: [...tableNames].sort(),
       missingTables,
       missingColumns,
+      migrations: { status: migrationStatus, count: migrationCount, applied: appliedMigrations, pending: pendingMigrations },
+      superAdminExists,
       checkedAt,
     })
   } catch (error) {
@@ -157,9 +258,17 @@ export async function GET() {
         : database === 'server_unreachable'
           ? 'No se pudo alcanzar el servidor MySQL desde este proceso de Next.js.'
           : 'No se pudo completar la consulta de diagnóstico.',
-      checks: { server: database === 'server_unreachable' ? 'unreachable' : 'failed', database: 'not_checked', query: 'failed', tables: 'not_checked' },
-      missingTables: [],
-      missingColumns: {},
+      configuredDatabase: config.database,
+      databaseName: null,
+      ownerConfigured: Boolean(process.env.ZY_MASTER_ADMIN_EMAIL?.trim()),
+      initialization: 'not_checked',
+      checks: { server: database === 'server_unreachable' ? 'unreachable' : 'failed', database: 'not_checked', query: 'failed', tables: 'not_checked', migrations: 'not_checked', initialization: 'not_checked' },
+        tableCount: 0,
+        tables: [],
+        missingTables: [],
+        missingColumns: {},
+        migrations: { status: 'not_checked', count: null, applied: [], pending: [] },
+      superAdminExists: null,
       checkedAt,
     })
   } finally {

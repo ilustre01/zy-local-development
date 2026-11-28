@@ -12,11 +12,11 @@ function json(body: Record<string, unknown>, status = 200) {
 export async function GET(request: Request) {
   const checkedAt = new Date().toISOString()
   const configuredHost = process.env.DB_HOST?.trim() || (process.env.VERCEL === '1' ? '' : 'localhost')
-  if (process.env.VERCEL === '1' && isLocalDatabaseHost(configuredHost)) {
+  if (process.env.VERCEL === '1' || !isLocalDatabaseHost(configuredHost)) {
     return json({
       status: 'error',
       database: 'local_database_unavailable',
-      message: 'La base XAMPP local solo puede consultarse desde el PC donde se ejecuta Next.js. El runtime de Vercel no accede al loopback de tu PC; no se abrieron puertos ni se crearon túneles.',
+      message: 'El diagnóstico administrativo solo permite MySQL en localhost desde Next.js local. Vercel y los hosts externos se bloquean sin intentar conexión; ejecuta la comprobación junto a XAMPP.',
       checks: { server: 'not_reachable_from_vercel', query: 'not_checked', database: 'not_checked', migrations: 'not_checked' },
       checkedAt,
     }, 503)
