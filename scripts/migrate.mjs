@@ -7,6 +7,7 @@ import { escapeId } from 'mysql2'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const expectedColumns = {
+  schema_migrations: ['version', 'checksum', 'applied_at'],
   user: ['id', 'name', 'email', 'emailVerified', 'createdAt', 'updatedAt', 'username', 'displayUsername'],
   session: ['id', 'expiresAt', 'token', 'userId'],
   account: ['id', 'accountId', 'providerId', 'userId', 'password'],
@@ -19,14 +20,11 @@ const expectedColumns = {
   admin_audit_logs: ['id', 'actor_user_id', 'actor_email', 'action', 'entity_type', 'entity_id', 'result', 'details', 'created_at'],
   admin_applications: ['id', 'name', 'app_type', 'url', 'status', 'created_at', 'updated_at'],
   roles: ['id', 'name', 'description', 'is_system', 'created_at'],
-  users: ['id', 'username', 'email', 'password_hash', 'status', 'last_login_at', 'created_at', 'updated_at'],
-  user_roles: ['user_id', 'role_id', 'assigned_at'],
   permissions: ['id', 'permission_key', 'description'],
   role_permissions: ['role_id', 'permission_id'],
   modules: ['id', 'slug', 'name', 'description', 'is_enabled', 'sort_order', 'created_at'],
   services: ['id', 'slug', 'name', 'service_type', 'local_url', 'status', 'last_checked_at', 'created_at'],
   settings: ['setting_key', 'setting_value', 'is_sensitive', 'updated_at'],
-  activity_logs: ['id', 'user_id', 'action', 'entity_type', 'entity_id', 'details', 'ip_address', 'created_at'],
 }
 
 function loadConfig() {
@@ -35,6 +33,12 @@ function loadConfig() {
   const portText = process.env.DB_PORT?.trim() || '3306'
   if (!/^\d+$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) missing.push('DB_PORT')
   if (missing.length) throw new Error(`Missing or invalid configuration: ${missing.join(', ')}`)
+  if (process.env.DB_NAME.trim() !== 'zy_local_db') {
+    throw new Error('Refusing migration: DB_NAME must be zy_local_db; no alternate database is modified.')
+  }
+  if (!/^(localhost|127(?:\\.\\d{1,3}){3}|::1|\\[::1\\])$/i.test(process.env.DB_HOST.trim())) {
+    throw new Error('Refusing migration: DB_HOST must point to this computer; remote databases are not supported.')
+  }
 
   return {
     host: process.env.DB_HOST.trim(),
@@ -76,6 +80,34 @@ async function main() {
   })
 
   try {
+    const [inventoryRows] = await pool.execute(
+      'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = ? ORDER BY TABLE_NAME',
+      [config.database, 'BASE TABLE'],
+    )
+    const existingTableNames = new Set(inventoryRows.map((row) => row.TABLE_NAME))
+    console.info(`[db:migrate] Existing tables in ${config.database}: ${inventoryRows.length ? inventoryRows.map((row) => row.TABLE_NAME).join(', ') : '(none)'}`)
+    const [preflightColumns] = await pool.execute(
+      'SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ?',
+      [config.database],
+    )
+    const preflightColumnMap = new Map()
+    for (const row of preflightColumns) {
+      const columns = preflightColumnMap.get(row.TABLE_NAME) ?? new Set()
+      columns.add(row.COLUMN_NAME)
+      preflightColumnMap.set(row.TABLE_NAME, columns)
+    }
+    const incompatibleExistingTables = Object.entries(expectedColumns).flatMap(([table, columns]) =>
+      existingTableNames.has(table)
+        ? columns.filter((column) => !preflightColumnMap.get(table)?.has(column)).map((column) => `${table}.${column}`)
+        : [],
+    )
+    if (incompatibleExistingTables.length) {
+      throw new Error(`Preflight stopped before migration: existing tables have incompatible columns (${incompatibleExistingTables.join(', ')}). Back up and inspect these tables; no automatic ALTER or data conversion is attempted.`)
+    }
+    const toCreate = Object.keys(expectedColumns).filter((table) => !existingTableNames.has(table))
+    console.info(`[db:migrate] Tables expected to be provisioned by the migration sequence: ${toCreate.join(', ') || '(none)'}`)
+    console.info('[db:migrate] Preflight complete. Migrations use CREATE TABLE IF NOT EXISTS and INSERT IGNORE; no DROP, TRUNCATE, or row deletion is performed.')
+
     await pool.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
       version VARCHAR(120) NOT NULL PRIMARY KEY,
       checksum CHAR(64) NOT NULL,

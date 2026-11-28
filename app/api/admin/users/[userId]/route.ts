@@ -39,7 +39,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         EXISTS(SELECT 1 FROM auth_user_roles ur JOIN roles r ON r.id = ur.role_id
                WHERE ur.user_id = users.id AND r.name = 'SUPER_ADMIN') AS is_super,
         EXISTS(SELECT 1 FROM auth_user_roles ur JOIN roles r ON r.id = ur.role_id
-               WHERE ur.user_id = users.id AND r.name IN ('ADMIN', 'secondary_admin', 'primary_admin')) AS is_admin
+               WHERE ur.user_id = users.id AND r.name IN ('ADMIN', 'SUPER_ADMIN')) AS is_admin
        FROM \`user\` AS users WHERE users.id = ? FOR UPDATE`,
       [userId],
     )

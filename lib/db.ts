@@ -55,6 +55,12 @@ export function getDatabaseConfig(): DatabaseConfig {
 
 export function getDatabasePool(): Pool {
   const config = getDatabaseConfig()
+  if (config.database !== 'zy_local_db') {
+    throw new DatabaseConfigurationError(['DB_NAME (must be zy_local_db)'])
+  }
+  if (!isLocalDatabaseHost(config.host)) {
+    throw new DatabaseConfigurationError(['DB_HOST (must be localhost, 127.0.0.1, or ::1)'])
+  }
   const globalWithPool = globalThis as GlobalWithPool
 
   if (!globalWithPool.zyLocalMysqlPool) {

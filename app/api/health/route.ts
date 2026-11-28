@@ -5,7 +5,7 @@ import { DatabaseConfigurationError, getDatabaseConfig, getDatabasePool, isLocal
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-const requiredMigrations = ['001_core_schema', '002_master_admin']
+const requiredMigrations = ['001_core_schema', '002_master_admin', '003_unified_zy_local']
 
 const expectedColumns: Record<string, string[]> = {
   schema_migrations: ['version', 'checksum', 'applied_at'],
@@ -21,14 +21,11 @@ const expectedColumns: Record<string, string[]> = {
   admin_audit_logs: ['id', 'actor_user_id', 'actor_email', 'action', 'entity_type', 'entity_id', 'result', 'details', 'created_at'],
   admin_applications: ['id', 'name', 'app_type', 'url', 'status', 'created_at', 'updated_at'],
   roles: ['id', 'name', 'description', 'is_system', 'created_at'],
-  users: ['id', 'username', 'email', 'password_hash', 'status', 'last_login_at', 'created_at', 'updated_at'],
-  user_roles: ['user_id', 'role_id', 'assigned_at'],
   permissions: ['id', 'permission_key', 'description'],
   role_permissions: ['role_id', 'permission_id'],
   modules: ['id', 'slug', 'name', 'description', 'is_enabled', 'sort_order', 'created_at'],
   services: ['id', 'slug', 'name', 'service_type', 'local_url', 'status', 'last_checked_at', 'created_at'],
   settings: ['setting_key', 'setting_value', 'is_sensitive', 'updated_at'],
-  activity_logs: ['id', 'user_id', 'action', 'entity_type', 'entity_id', 'details', 'ip_address', 'created_at'],
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -76,6 +73,26 @@ export async function GET() {
       })
     }
     return response({ status: 'error', database: 'query_failed', message: 'No se pudo validar la configuración.', checkedAt })
+  }
+
+  if (config.database !== 'zy_local_db') {
+    return response({
+      status: 'error',
+      database: 'database_mismatch',
+      message: 'ZY LOCAL está configurado exclusivamente para la base local zy_local_db. Corrige DB_NAME y reinicia Next.js.',
+      configuredDatabase: config.database,
+      databaseName: null,
+      ownerConfigured: Boolean(process.env.ZY_MASTER_ADMIN_EMAIL?.trim()),
+      initialization: 'not_checked',
+      checks: { server: 'not_checked', database: 'mismatch', query: 'not_checked', tables: 'not_checked', migrations: 'not_checked', initialization: 'not_checked' },
+      tableCount: 0,
+      tables: [],
+      missingTables: [],
+      missingColumns: {},
+      migrations: { status: 'not_checked', count: null, applied: [], pending: requiredMigrations },
+      superAdminExists: null,
+      checkedAt,
+    })
   }
 
   if (process.env.VERCEL === '1' || !isLocalDatabaseHost(config.host)) {

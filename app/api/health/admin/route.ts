@@ -5,6 +5,8 @@ import { getDatabasePool, isLocalDatabaseHost } from '@/lib/db'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+const requiredMigrations = ['001_core_schema', '002_master_admin', '003_unified_zy_local']
+
 function json(body: Record<string, unknown>, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
 }
@@ -12,6 +14,17 @@ function json(body: Record<string, unknown>, status = 200) {
 export async function GET(request: Request) {
   const checkedAt = new Date().toISOString()
   const configuredHost = process.env.DB_HOST?.trim() || (process.env.VERCEL === '1' ? '' : 'localhost')
+  const configuredDatabase = process.env.DB_NAME?.trim() || (process.env.VERCEL === '1' ? '' : 'zy_local_db')
+  if (configuredDatabase !== 'zy_local_db') {
+    return json({
+      status: 'error',
+      database: 'database_mismatch',
+      message: 'ZY LOCAL solo permite la base local zy_local_db. Corrige DB_NAME y reinicia Next.js.',
+      configuredDatabase,
+      checks: { server: 'not_checked', query: 'not_checked', database: 'mismatch', migrations: 'not_checked' },
+      checkedAt,
+    }, 503)
+  }
   if (process.env.VERCEL === '1' || !isLocalDatabaseHost(configuredHost)) {
     return json({
       status: 'error',
@@ -47,17 +60,23 @@ export async function GET(request: Request) {
     const tables = new Set(tableRows.map((row) => row.table_name))
     const requiredTables = [
       'user', 'session', 'account', 'verification', 'roles', 'permissions', 'role_permissions',
-      'auth_bootstrap', 'auth_user_roles', 'admin_user_controls', 'admin_user_permissions',
-      'admin_user_modules', 'admin_audit_logs', 'admin_applications', 'schema_migrations',
+      'modules', 'services', 'settings', 'auth_bootstrap', 'auth_user_roles', 'admin_user_controls',
+      'admin_user_permissions', 'admin_user_modules', 'admin_audit_logs', 'admin_applications', 'schema_migrations',
     ]
     const missingTables = requiredTables.filter((table) => !tables.has(table))
     let migrationCount: number | null = null
+    let appliedMigrations: string[] = []
     if (tables.has('schema_migrations')) {
-      const [migrationRows] = await pool.execute<(RowDataPacket & { total: number })[]>(
-        'SELECT COUNT(*) AS total FROM schema_migrations',
+      const [migrationRows] = await pool.execute<(RowDataPacket & { version: string })[]>(
+        'SELECT version FROM schema_migrations ORDER BY version',
       )
-      migrationCount = Number(migrationRows[0]?.total ?? 0)
+      appliedMigrations = migrationRows.map((row) => row.version)
+      migrationCount = appliedMigrations.length
     }
+    const pendingMigrations = requiredMigrations.filter((version) => !appliedMigrations.includes(version))
+    const migrationStatus = migrationCount === null
+      ? 'table_missing'
+      : pendingMigrations.length ? 'pending' : 'current'
 
     let initialization: string = 'unknown'
     let superAdminExists: boolean | null = null
@@ -84,7 +103,8 @@ export async function GET(request: Request) {
     }
 
     const schemaComplete = missingTables.length === 0
-    const status = !schemaComplete || initialization.startsWith('inconsistent') || initialization === 'bootstrap_row_missing'
+    const status = !schemaComplete || migrationStatus !== 'current'
+      || initialization.startsWith('inconsistent') || initialization === 'bootstrap_row_missing'
       ? 'schema_incomplete'
       : initialization === 'pending_owner' ? 'setup_required' : 'ok'
 
@@ -96,7 +116,7 @@ export async function GET(request: Request) {
         query: 'passed',
         database: 'selected',
         tables: schemaComplete ? 'ready' : 'incomplete',
-        migrations: migrationCount === null ? 'table_missing' : 'available',
+        migrations: migrationStatus,
         initialization,
       },
       engine: serverRows[0]?.engine ?? 'unknown',

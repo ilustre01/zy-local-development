@@ -90,7 +90,7 @@ export function ZyLocalDashboard() {
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card"><div className="help-icon"><CircleHelp size={16} /></div><div><strong>¿Necesitas ayuda?</strong><span>Guía de instalación</span></div><ArrowUpRight size={14} /></div>
-          <button className="profile-row" onClick={() => setNotice('No hay una sesión activa. La autenticación local todavía no está implementada.')}><span className="avatar">—</span><span><strong>Sin sesión</strong><small>Autenticación pendiente</small></span><ChevronDown size={15} /></button>
+          <a className="profile-row" href="/login"><span className="avatar">ZY</span><span><strong>Iniciar sesión</strong><small>Acceso a ZY MASTER CONTROL</small></span><ChevronDown size={15} /></a>
         </div>
       </aside>
       {mobileOpen && <button className="mobile-scrim" aria-label="Cerrar menú" onClick={() => setMobileOpen(false)} />}

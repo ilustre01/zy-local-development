@@ -38,18 +38,31 @@ export async function isSuperAdmin(userId: string) {
 }
 
 export async function hasPermission(userId: string, permission: ZyPermission) {
+  if (permission === 'admin.administrators.manage') return isSuperAdmin(userId)
+
   const [rows] = await getDatabasePool().execute<(RowDataPacket & { allowed: number })[]>(
     `SELECT 1 AS allowed
      FROM permissions
-     LEFT JOIN role_permissions ON role_permissions.permission_id = permissions.id
-     LEFT JOIN auth_user_roles ON auth_user_roles.role_id = role_permissions.role_id
-     LEFT JOIN admin_user_permissions ON admin_user_permissions.permission_id = permissions.id
-     LEFT JOIN admin_user_controls ON admin_user_controls.user_id = ?
      WHERE permissions.permission_key = ?
-       AND COALESCE(admin_user_controls.status, 'active') = 'active'
-       AND (auth_user_roles.user_id = ? OR admin_user_permissions.user_id = ?)
+       AND COALESCE((SELECT controls.status FROM admin_user_controls controls
+                     WHERE controls.user_id = ? LIMIT 1), 'active') = 'active'
+       AND (
+         EXISTS (
+           SELECT 1 FROM auth_user_roles user_roles
+           JOIN roles ON roles.id = user_roles.role_id
+           JOIN role_permissions ON role_permissions.role_id = roles.id
+           WHERE user_roles.user_id = ? AND role_permissions.permission_id = permissions.id
+         )
+         OR EXISTS (
+           SELECT 1 FROM auth_user_roles user_roles
+           JOIN roles ON roles.id = user_roles.role_id
+           JOIN admin_user_permissions grants ON grants.user_id = user_roles.user_id
+           WHERE user_roles.user_id = ? AND roles.name = 'ADMIN'
+             AND grants.permission_id = permissions.id
+         )
+       )
      LIMIT 1`,
-    [userId, permission, userId, userId],
+    [permission, userId, userId, userId],
   )
   return rows.length > 0
 }
@@ -58,16 +71,30 @@ export async function getUserPermissionKeys(userId: string): Promise<string[]> {
   const [rows] = await getDatabasePool().execute<(RowDataPacket & { permission_key: string })[]>(
     `SELECT DISTINCT permissions.permission_key
      FROM permissions
-     LEFT JOIN role_permissions ON role_permissions.permission_id = permissions.id
-     LEFT JOIN auth_user_roles ON auth_user_roles.role_id = role_permissions.role_id
-     LEFT JOIN admin_user_permissions ON admin_user_permissions.permission_id = permissions.id
-     LEFT JOIN admin_user_controls ON admin_user_controls.user_id = ?
-     WHERE COALESCE(admin_user_controls.status, 'active') = 'active'
-       AND (auth_user_roles.user_id = ? OR admin_user_permissions.user_id = ?)
+     WHERE permissions.permission_key <> 'admin.administrators.manage'
+       AND COALESCE((SELECT controls.status FROM admin_user_controls controls
+                     WHERE controls.user_id = ? LIMIT 1), 'active') = 'active'
+       AND (
+         EXISTS (
+           SELECT 1 FROM auth_user_roles user_roles
+           JOIN role_permissions ON role_permissions.role_id = user_roles.role_id
+           WHERE user_roles.user_id = ? AND role_permissions.permission_id = permissions.id
+         )
+         OR EXISTS (
+           SELECT 1 FROM auth_user_roles user_roles
+           JOIN roles ON roles.id = user_roles.role_id
+           JOIN admin_user_permissions grants ON grants.user_id = user_roles.user_id
+           WHERE user_roles.user_id = ? AND roles.name = 'ADMIN'
+             AND grants.permission_id = permissions.id
+         )
+       )
      ORDER BY permissions.permission_key`,
     [userId, userId, userId],
   )
-  return rows.map((row) => row.permission_key)
+  const keys = rows.map((row) => row.permission_key)
+  return (await isSuperAdmin(userId))
+    ? [...new Set([...keys, 'admin.administrators.manage'])].sort()
+    : keys
 }
 
 export async function authorizeRequest(request: Request, permission: ZyPermission) {
