@@ -52,6 +52,7 @@ export async function GET() {
     config = getDatabaseConfig()
   } catch (error) {
     if (error instanceof DatabaseConfigurationError) {
+      console.error('[health] Database configuration is incomplete.', { missingKeys: error.missingKeys })
       return response({
         status: 'error',
         database: 'misconfigured',
@@ -147,6 +148,7 @@ export async function GET() {
   } catch (error) {
     const code = errorCode(error)
     const database = failedStatus(code)
+    console.error('[health] Database diagnostic failed.', { code: code ?? 'unknown', database })
     return response({
       status: 'error',
       database,
