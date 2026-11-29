@@ -1,4 +1,7 @@
 import { createConnection, type RowDataPacket } from 'mysql2/promise'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { NextResponse } from 'next/server'
 import { DatabaseConfigurationError, getDatabaseConfig, getDatabasePool, isLocalDatabaseHost } from '@/lib/db'
 
@@ -6,8 +9,43 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const requiredMigrations = ['001_core_schema', '002_master_admin', '003_unified_zy_local']
+const requiredPermissions = [
+  'admin.dashboard.read', 'admin.users.read', 'admin.users.manage', 'admin.administrators.manage',
+  'admin.modules.read', 'admin.modules.manage', 'admin.settings.read', 'admin.settings.manage',
+  'admin.services.read', 'admin.audit.read', 'admin.database.read', 'admin.applications.read',
+  'admin.applications.manage', 'admin.backups.read',
+]
+const expectedIndexes: Record<string, string[]> = {
+  users: ['PRIMARY', 'username', 'email', 'idx_users_status'],
+  user_roles: ['PRIMARY'], activity_logs: ['PRIMARY', 'idx_activity_created', 'idx_activity_entity'],
+  user: ['PRIMARY', 'email', 'username'],
+  session: ['PRIMARY', 'token', 'idx_auth_session_user', 'idx_auth_session_expiry'],
+  account: ['PRIMARY', 'uq_auth_account_provider', 'idx_auth_account_user'],
+  verification: ['PRIMARY', 'idx_auth_verification_identifier', 'idx_auth_verification_expiry'],
+  roles: ['PRIMARY', 'name'], permissions: ['PRIMARY', 'permission_key'],
+  modules: ['PRIMARY', 'slug', 'idx_modules_enabled_order'],
+  services: ['PRIMARY', 'slug', 'idx_services_status'], settings: ['PRIMARY'],
+  role_permissions: ['PRIMARY'], auth_bootstrap: ['PRIMARY'],
+  auth_user_roles: ['PRIMARY', 'idx_auth_user_roles_role'],
+  admin_user_controls: ['PRIMARY', 'idx_admin_user_status'],
+  admin_user_permissions: ['PRIMARY', 'idx_admin_user_permission_id'],
+  admin_user_modules: ['PRIMARY', 'idx_admin_user_module_id'],
+  admin_audit_logs: ['PRIMARY', 'idx_admin_audit_created', 'idx_admin_audit_actor', 'idx_admin_audit_entity'],
+  admin_applications: ['PRIMARY', 'uq_admin_applications_name', 'idx_admin_applications_status'],
+}
+const expectedForeignKeys: Record<string, string[]> = {
+  user_roles: ['fk_user_roles_user', 'fk_user_roles_role'], activity_logs: ['fk_activity_user'],
+  session: ['fk_auth_session_user'], account: ['fk_auth_account_user'],
+  role_permissions: ['fk_role_permissions_role', 'fk_role_permissions_permission'],
+  auth_user_roles: ['fk_auth_user_roles_role'],
+  admin_user_permissions: ['fk_admin_user_permission_permission'],
+  admin_user_modules: ['fk_admin_user_module_module'],
+}
 
 const expectedColumns: Record<string, string[]> = {
+  users: ['id', 'username', 'email', 'password_hash', 'status', 'last_login_at', 'created_at', 'updated_at'],
+  user_roles: ['user_id', 'role_id', 'assigned_at'],
+  activity_logs: ['id', 'user_id', 'action', 'entity_type', 'entity_id', 'details', 'ip_address', 'created_at'],
   schema_migrations: ['version', 'checksum', 'applied_at'],
   user: ['id', 'name', 'email', 'emailVerified', 'createdAt', 'updatedAt', 'username', 'displayUsername'],
   session: ['id', 'expiresAt', 'token', 'userId'],
@@ -177,20 +215,62 @@ export async function GET() {
         .map(([table, columns]) => [table, columns.filter((column) => !columnsByTable.get(table)?.has(column))])
         .filter(([, columns]) => (columns as string[]).length > 0),
     )
+    const [indexRows] = await pool.execute<RowDataPacket[]>(
+      'SELECT TABLE_NAME, INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE()',
+    )
+    const indexesByTable = new Map<string, Set<string>>()
+    for (const row of indexRows) {
+      const table = String(row.TABLE_NAME)
+      const indexes = indexesByTable.get(table) ?? new Set<string>()
+      indexes.add(String(row.INDEX_NAME))
+      indexesByTable.set(table, indexes)
+    }
+    const missingIndexes = Object.fromEntries(Object.entries(expectedIndexes)
+      .map(([table, indexes]) => [table, indexes.filter((index) => !indexesByTable.get(table)?.has(index))])
+      .filter(([, indexes]) => (indexes as string[]).length > 0))
+    const [foreignKeyRows] = await pool.execute<RowDataPacket[]>(
+      'SELECT TABLE_NAME, CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = ?',
+      ['FOREIGN KEY'],
+    )
+    const foreignKeysByTable = new Map<string, Set<string>>()
+    for (const row of foreignKeyRows) {
+      const table = String(row.TABLE_NAME)
+      const keys = foreignKeysByTable.get(table) ?? new Set<string>()
+      keys.add(String(row.CONSTRAINT_NAME))
+      foreignKeysByTable.set(table, keys)
+    }
+    const missingForeignKeys = Object.fromEntries(Object.entries(expectedForeignKeys)
+      .map(([table, keys]) => [table, keys.filter((key) => !foreignKeysByTable.get(table)?.has(key))])
+      .filter(([, keys]) => (keys as string[]).length > 0))
     const databaseName = String(serverRows[0]?.database ?? '') || null
     const databaseMatchesConfig = databaseName === config.database
     const tablesComplete = missingTables.length === 0 && Object.keys(missingColumns).length === 0
+      && Object.keys(missingIndexes).length === 0 && Object.keys(missingForeignKeys).length === 0
     const migrationColumnsReady = ['version', 'checksum', 'applied_at'].every((column) => columnsByTable.get('schema_migrations')?.has(column))
     let appliedMigrations: string[] = []
     let migrationCount: number | null = null
     let migrationStatus = !tableNames.has('schema_migrations') ? 'table_missing' : 'incomplete'
     if (migrationColumnsReady) {
-      const [migrationRows] = await pool.execute<(RowDataPacket & { version: string })[]>(
-        'SELECT version FROM schema_migrations ORDER BY version',
+      const [migrationRows] = await pool.execute<(RowDataPacket & { version: string; checksum: string })[]>(
+        'SELECT version, checksum FROM schema_migrations ORDER BY version',
       )
       appliedMigrations = migrationRows.map((row) => String(row.version))
       migrationCount = appliedMigrations.length
-      migrationStatus = requiredMigrations.every((version) => appliedMigrations.includes(version)) ? 'current' : 'pending'
+      const schemaSource = await readFile(join(process.cwd(), 'backend/database/schema.sql'), 'utf8')
+      const baseline = schemaSource.split(';').map((statement) => statement.trim()).filter(Boolean)
+        .filter((statement) => !/^(CREATE\s+DATABASE|USE)\b/i.test(statement)).join(';\n')
+      const migrationDir = join(process.cwd(), 'database/migrations')
+      const migrationSources = [
+        ['001_core_schema', baseline],
+        ...await Promise.all(requiredMigrations.filter((version) => version !== '001_core_schema').map(async (version) =>
+          [version, await readFile(join(migrationDir, `${version}.sql`), 'utf8')] as const)),
+      ]
+      const checksumMismatch = migrationSources.some(([version, sql]) => {
+        const row = migrationRows.find((candidate) => String(candidate.version) === version)
+        return Boolean(row && String(row.checksum) !== createHash('sha256').update(sql).digest('hex'))
+      })
+      migrationStatus = checksumMismatch ? 'checksum_mismatch'
+        : requiredMigrations.every((version) => appliedMigrations.includes(version)) ? 'current' : 'pending'
     }
     const pendingMigrations = requiredMigrations.filter((version) => !appliedMigrations.includes(version))
 
@@ -201,20 +281,31 @@ export async function GET() {
       && ['user_id', 'role_id'].every((column) => columnsByTable.get('auth_user_roles')?.has(column))
       && ['id', 'name'].every((column) => columnsByTable.get('roles')?.has(column))
     if (bootstrapColumnsReady) {
+      const ownerEmail = process.env.ZY_MASTER_ADMIN_EMAIL?.trim().toLowerCase()
       const [bootstrapRows] = await pool.execute<(RowDataPacket & {
         initialized: number | boolean
         super_admin_exists: number | boolean
       })[]>(
         `SELECT auth_bootstrap.initialized,
           EXISTS(SELECT 1 FROM auth_user_roles
-            INNER JOIN roles ON roles.id = auth_user_roles.role_id
-            WHERE roles.name = 'SUPER_ADMIN') AS super_admin_exists
+            INNER JOIN roles ON roles.id = auth_user_roles.role_id AND roles.name = 'SUPER_ADMIN'
+            INNER JOIN \`user\` ON \`user\`.id = auth_user_roles.user_id
+            WHERE LOWER(\`user\`.email) = ?) AS super_admin_exists
          FROM auth_bootstrap WHERE singleton_id = 1`,
+        [ownerEmail ?? ''],
       )
+      const [permissionRows] = await pool.execute<(RowDataPacket & { permission_key: string })[]>(
+        `SELECT permissions.permission_key FROM roles
+         INNER JOIN role_permissions ON role_permissions.role_id = roles.id
+         INNER JOIN permissions ON permissions.id = role_permissions.permission_id
+         WHERE roles.name = 'SUPER_ADMIN'`,
+      )
+      const grantedPermissions = new Set(permissionRows.map((row) => String(row.permission_key)))
+      const ownerHasAllPermissions = requiredPermissions.every((permission) => grantedPermissions.has(permission))
       if (!bootstrapRows.length) {
         initialization = 'bootstrap_row_missing'
       } else {
-        superAdminExists = Boolean(bootstrapRows[0].super_admin_exists)
+        superAdminExists = Boolean(bootstrapRows[0].super_admin_exists) && ownerHasAllPermissions
         initialization = Boolean(bootstrapRows[0].initialized)
           ? (superAdminExists ? 'initialized' : 'inconsistent_no_super_admin')
           : (superAdminExists ? 'inconsistent_super_admin_exists' : 'pending_owner')
@@ -228,9 +319,11 @@ export async function GET() {
     const message = !databaseMatchesConfig
       ? 'La conexión seleccionó una base distinta de DB_NAME. Reinicia Next.js después de corregir la configuración local.'
       : !tablesComplete
-        ? 'La conexión funciona, pero faltan tablas o columnas. Ejecuta las migraciones y vuelve a comprobar.'
+        ? 'La conexión funciona, pero hay diferencias de estructura. No vuelvas a ejecutar migraciones completas; revisa las diferencias antes de aplicar cambios incrementales.'
         : migrationStatus !== 'current'
-          ? 'El esquema existe, pero hay migraciones pendientes o incompletas.'
+          ? migrationStatus === 'checksum_mismatch'
+            ? 'Los checksums registrados no coinciden con los archivos SQL actuales; no se adoptaron ni ejecutaron migraciones.'
+            : 'El esquema existe, pero faltan verificaciones de migración. No se ejecuta SQL histórico automáticamente.'
           : initialization === 'pending_owner'
             ? ownerConfigured
               ? 'La base está lista. Registra o inicia sesión con el correo propietario para inicializar SUPER_ADMIN.'
@@ -259,6 +352,8 @@ export async function GET() {
       tables: [...tableNames].sort(),
       missingTables,
       missingColumns,
+      missingIndexes,
+      missingForeignKeys,
       migrations: { status: migrationStatus, count: migrationCount, applied: appliedMigrations, pending: pendingMigrations },
       superAdminExists,
       checkedAt,

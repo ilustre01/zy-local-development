@@ -18,7 +18,7 @@ function formatCheck(value: string | undefined) {
   if (value === 'connected' || value === 'exists' || value === 'passed' || value === 'ready' || value === 'current' || value === 'initialized') return 'Verificado'
   if (value === 'not_checked' || value === 'unknown') return 'Sin comprobar'
   if (value === 'pending_owner') return 'Pendiente de inicializar'
-  if (value === 'missing' || value === 'unreachable' || value === 'failed' || value === 'incomplete' || value === 'pending' || value === 'table_missing' || value?.startsWith('inconsistent')) return 'Revisar'
+  if (value === 'missing' || value === 'unreachable' || value === 'failed' || value === 'incomplete' || value === 'pending' || value === 'table_missing' || value === 'checksum_mismatch' || value?.startsWith('inconsistent')) return 'Revisar'
   return 'Pendiente'
 }
 
@@ -110,6 +110,16 @@ export function DbDiagnostics() {
           {data?.missingColumns && Object.keys(data.missingColumns).length ? (
             <p className="mt-2 text-sm text-muted-foreground">
               Columnas pendientes: {Object.entries(data.missingColumns).map(([table, columns]) => `${table} (${columns.join(', ')})`).join('; ')}
+            </p>
+          ) : null}
+          {data?.missingIndexes && Object.keys(data.missingIndexes).length ? (
+            <p className="mt-2 break-words text-sm text-muted-foreground">
+              Índices pendientes: {Object.entries(data.missingIndexes).map(([table, indexes]) => `${table} (${indexes.join(', ')})`).join('; ')}
+            </p>
+          ) : null}
+          {data?.missingForeignKeys && Object.keys(data.missingForeignKeys).length ? (
+            <p className="mt-2 break-words text-sm text-muted-foreground">
+              Claves foráneas pendientes: {Object.entries(data.missingForeignKeys).map(([table, keys]) => `${table} (${keys.join(', ')})`).join('; ')}
             </p>
           ) : null}
 

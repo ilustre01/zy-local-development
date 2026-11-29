@@ -26,6 +26,8 @@ export type ZyHealth = {
   tables?: string[]
   missingTables?: string[]
   missingColumns?: Record<string, string[]>
+  missingIndexes?: Record<string, string[]>
+  missingForeignKeys?: Record<string, string[]>
   migrations?: {
     status: string
     count: number | null
