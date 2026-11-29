@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { authClient } from '@/lib/auth-client'
 import {
   Activity, AppWindow, Archive, ArrowLeft, Blocks, Check, ChevronRight,
-  CircleAlert, Database, Gauge, LayoutDashboard, LockKeyhole, Menu, Network,
+  CircleAlert, Database, Gauge, LayoutDashboard, LockKeyhole, Menu, Network, RefreshCw,
   Search, Server, Settings, Shield, ShieldCheck, Users, X,
 } from 'lucide-react'
 
@@ -61,9 +61,20 @@ const permissionLabels: Record<string, string> = {
 }
 
 async function getAdminJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
-  const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.error ?? 'No se pudo cargar la información.')
+  const response = await fetch(url, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(12_000),
+  })
+  const body: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+      ? body.error
+      : `La API respondió con HTTP ${response.status}.`
+    throw new Error(message)
+  }
+  if (!body || typeof body !== 'object') throw new Error('La API devolvió una respuesta JSON no válida.')
   return body as T
 }
 
@@ -122,7 +133,16 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
   const { data: applications, mutate: refreshApplications } = useSWR<AdminResponse<AppRow[]>>(active === 'applications' ? '/api/admin/applications' : null, getAdminJson)
   const { data: settings, mutate: refreshSettings } = useSWR<AdminResponse<{ setting_key: string; setting_value: string | null; updated_at: string }[]>>(active === 'settings' ? '/api/admin/settings' : null, getAdminJson)
   const { data: audit } = useSWR<AdminResponse<any[]>>(active === 'audit' ? '/api/admin/audit' : null, getAdminJson)
-  const { data: database } = useSWR<AdminResponse<Record<string, any>>>(active === 'database' ? '/api/admin/database' : null, getAdminJson)
+  const {
+    data: database,
+    error: databaseError,
+    isLoading: databaseLoading,
+    isValidating: databaseValidating,
+    mutate: refreshDatabase,
+  } = useSWR<AdminResponse<Record<string, any>>>(active === 'database' ? '/api/admin/database' : null, getAdminJson, {
+    shouldRetryOnError: false,
+    revalidateOnFocus: false,
+  })
   const { data: backups } = useSWR<AdminResponse<Record<string, any>>>(active === 'backups' ? '/api/admin/backups' : null, getAdminJson)
 
   const filteredUsers = useMemo(() => users?.data ?? [], [users])
@@ -247,11 +267,21 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
   </>
 
   const renderDatabase = () => <>
-    <SectionTitle title="Diagnóstico MySQL / MariaDB" description="Metadatos y migraciones leídos desde INFORMATION_SCHEMA. Nunca se muestran contraseñas." />
-    {database?.data ? <>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Estado de conexión" value="Conectada" note={database.data.engine} icon={Database} /><Metric label="Motor" value={database.data.engine} note={`Versión ${database.data.version}`} icon={Server} /><Metric label="Tablas" value={database.data.tableCount} note={`${formatBytes(database.data.sizeBytes)} aproximados`} icon={Blocks} /><Metric label="Migraciones" value={database.data.migrations.length} note="Historial aplicado" icon={Check} /></div>
-      <div className="mt-5"><TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Tabla', 'Motor', 'Tamaño aproximado'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{database.data.tables.map((table: any) => <tr key={table.name}><td className="px-4 py-3 font-medium">{table.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{table.engine ?? '—'}</td><td className="px-4 py-3 text-xs text-muted-foreground">{formatBytes(table.sizeBytes)}</td></tr>)}</tbody></TableWrap></div>
-    </> : <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">{database ? 'Diagnóstico no disponible.' : 'Consultando la base de datos…'}</p>}
+    <SectionTitle
+      title="Diagnóstico MySQL / MariaDB"
+      description="Metadatos y migraciones leídos desde INFORMATION_SCHEMA. Nunca se muestran contraseñas."
+      action={<button type="button" onClick={() => void refreshDatabase()} disabled={databaseValidating} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm hover:bg-accent disabled:opacity-60"><RefreshCw aria-hidden="true" size={15} className={databaseValidating ? 'animate-spin' : ''} />Volver a comprobar</button>}
+    />
+    {databaseLoading ? <p role="status" className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Consultando MySQL/MariaDB…</p>
+      : databaseError ? <div role="alert" className="rounded-xl border border-rose-400/30 bg-rose-400/5 p-5 text-sm text-rose-200"><p className="font-medium">Falló la API de diagnóstico</p><p className="mt-1">{databaseError.name === 'TimeoutError' ? 'La petición superó el límite de 12 segundos.' : databaseError.message}</p><p className="mt-2 text-rose-100/80">Comprueba tu sesión, los permisos admin.database.read, MySQL en XAMPP y los logs del servidor Next.js.</p></div>
+      : database?.data ? <>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Estado de conexión" value={database.data.status === 'connected' ? 'Conectada' : 'Revisar'} note={`${database.data.engine} · ${database.data.database ?? 'base no seleccionada'}`} icon={database.data.status === 'connected' ? Check : CircleAlert} /><Metric label="Motor" value={database.data.engine} note={`Versión ${database.data.version}`} icon={Server} /><Metric label="Tablas" value={database.data.tableCount} note={`${formatBytes(database.data.sizeBytes)} aproximados`} icon={Blocks} /><Metric label="Migraciones" value={database.data.migrationsTableExists ? database.data.migrations.length : 'Tabla ausente'} note={database.data.pendingMigrations?.length ? `${database.data.pendingMigrations.length} pendientes` : 'Sin pendientes detectadas'} icon={Database} /></div>
+        {database.data.missingTables?.length > 0 && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-100">Tablas pendientes: {database.data.missingTables.join(', ')}</p>}
+        {database.data.pendingMigrations?.length > 0 && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-100">Migraciones pendientes: {database.data.pendingMigrations.join(', ')}</p>}
+        {!database.data.migrationsTableExists && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-100">No existe schema_migrations; todavía no se puede verificar el historial aplicado.</p>}
+        <div className="mt-5"><TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Tabla', 'Motor', 'Tamaño aproximado'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{database.data.tables.map((table: any) => <tr key={table.name}><td className="px-4 py-3 font-medium">{table.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{table.engine ?? '—'}</td><td className="px-4 py-3 text-xs text-muted-foreground">{formatBytes(table.sizeBytes)}</td></tr>)}</tbody></TableWrap></div>
+      </>
+      : <p role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-5 text-sm text-amber-100">La API respondió, pero no devolvió los datos esperados. Vuelve a comprobar y revisa los logs de Next.js.</p>}
   </>
 
   const renderBackups = () => <>
