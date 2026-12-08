@@ -157,7 +157,7 @@ try {
   const firstEmail = 'zy-local-owner-' + testSuffix + '@example.test'
   const secondEmail = 'zy-local-user-' + testSuffix + '@example.test'
   const ownerCookie = await signUp('ZY Local Smoke Owner', 'zyowner' + testSuffix, firstEmail)
-  await signUp('ZY Local Smoke User', 'zyuser' + testSuffix, secondEmail)
+  const userCookie = await signUp('ZY Local Smoke User', 'zyuser' + testSuffix, secondEmail)
 
   const databaseFile = path.join(temporaryDataDirectory, 'zy-local.sqlite')
   if (!existsSync(databaseFile)) throw new Error('No se creó el archivo de base de datos SQLite.')
@@ -182,6 +182,16 @@ try {
   const verifiedHealth = await getJson(baseUrl + '/api/health')
   if (verifiedHealth.superAdminExists !== true) {
     throw new Error('El diagnóstico local no detectó la cuenta SUPER_ADMIN creada.')
+  }
+
+  const userBackupAttempt = await fetch(baseUrl + '/api/admin/backups', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Cookie: userCookie },
+    body: JSON.stringify({ action: 'create' }),
+    signal: AbortSignal.timeout(10000),
+  })
+  if (userBackupAttempt.status !== 403) {
+    throw new Error('Una cuenta USER pudo acceder a la creación de respaldos (HTTP ' + userBackupAttempt.status + ').')
   }
 
   const backupHeaders = { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Cookie: ownerCookie }
