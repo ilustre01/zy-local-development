@@ -16,7 +16,9 @@ export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET || (
     process.env.NODE_ENV === 'development'
       ? 'zy-local-development-secret-change-before-packaging-0001'
-      : undefined
+      : process.env.NEXT_PHASE === 'phase-production-build'
+        ? 'zy-local-build-only-secret-never-used-at-runtime-2026-12'
+        : undefined
   ),
   emailAndPassword: {
     enabled: true,

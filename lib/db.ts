@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from '@/lib/db-types'
@@ -61,7 +62,12 @@ let pool: LocalSqlitePool | null = null
 
 function resolveDatabasePath(): string {
   const configured = process.env.ZY_LOCAL_DATA_DIR?.trim()
-  const directory = configured ? resolve(configured) : resolve(process.cwd(), '.zy-local-data')
+  // Next.js evaluates API modules in parallel during production builds. Give each build worker an isolated temporary SQLite file instead of racing over the desktop user's database path.
+  const directory = configured
+    ? resolve(configured)
+    : process.env.NEXT_PHASE === 'phase-production-build'
+      ? join(tmpdir(), 'zy-local-build-' + process.pid)
+      : resolve(process.cwd(), '.zy-local-data')
   mkdirSync(directory, { recursive: true })
   return join(directory, 'zy-local.sqlite')
 }
