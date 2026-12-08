@@ -22,6 +22,8 @@ type ServiceResponse = AdminResponse<ServiceRow[]> & {
   actions?: { start: boolean; stop: boolean; restart: boolean; reason: string }
 }
 type AppRow = { id: number; name: string; app_type: string; url: string | null; status: string; updated_at: string }
+type BackupEntry = { fileName: string; createdAt: string; sizeBytes: number; sha256: string | null; integrity: string; integrityCheckedAt: string | null }
+type BackupOverview = { status: string; message: string; directory: string; databaseSizeBytes: number; integrity: string; count: number; totalSizeBytes: number; backups: BackupEntry[] }
 type Permission = string
 
 const navigation: { key: TabKey; label: string; icon: typeof LayoutDashboard }[] = [
@@ -124,6 +126,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
   const [selectedModules, setSelectedModules] = useState<string[]>([])
   const [newApp, setNewApp] = useState({ name: '', appType: 'Web', url: '' })
   const [setting, setSetting] = useState({ key: 'platform.name', value: '' })
+  const [backupBusy, setBackupBusy] = useState(false)
   const router = useRouter()
 
   const { data: overview, error: overviewError, mutate: refreshOverview } = useSWR<AdminResponse<Record<string, any>>>('/api/admin/overview', getAdminJson, { refreshInterval: 30000 })
@@ -137,7 +140,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
   const { data: services } = useSWR<ServiceResponse>(active === 'services' ? '/api/admin/services' : null, getAdminJson)
   const { data: applications, mutate: refreshApplications } = useSWR<AdminResponse<AppRow[]>>(active === 'applications' ? '/api/admin/applications' : null, getAdminJson)
   const { data: settings, mutate: refreshSettings } = useSWR<AdminResponse<{ setting_key: string; setting_value: string | null; updated_at: string }[]>>(active === 'settings' ? '/api/admin/settings' : null, getAdminJson)
-  const { data: audit } = useSWR<AdminResponse<any[]>>(active === 'audit' ? '/api/admin/audit' : null, getAdminJson)
+  const { data: audit, mutate: refreshAudit } = useSWR<AdminResponse<any[]>>(active === 'audit' ? '/api/admin/audit' : null, getAdminJson)
   const {
     data: database,
     error: databaseError,
@@ -148,7 +151,16 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
     shouldRetryOnError: false,
     revalidateOnFocus: false,
   })
-  const { data: backups } = useSWR<AdminResponse<Record<string, any>>>(active === 'backups' ? '/api/admin/backups' : null, getAdminJson)
+  const {
+    data: backups,
+    error: backupsError,
+    isLoading: backupsLoading,
+    isValidating: backupsValidating,
+    mutate: refreshBackups,
+  } = useSWR<AdminResponse<BackupOverview>>(active === 'backups' ? '/api/admin/backups' : null, getAdminJson, {
+    shouldRetryOnError: false,
+    revalidateOnFocus: false,
+  })
 
   const filteredUsers = useMemo(() => users?.data ?? [], [users])
   const metrics = overview?.data
@@ -165,11 +177,20 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
       })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error ?? 'La operación no se pudo completar.')
-      setNotice('Cambios guardados y registrados en auditoría.')
-      await Promise.all([refreshOverview(), refreshUsers(), refreshAdmins(), refreshModules(), refreshApplications(), refreshSettings()])
+      setNotice(typeof body.message === 'string' ? body.message : 'Cambios guardados y registrados en auditoría.')
+      await Promise.all([refreshOverview(), refreshUsers(), refreshAdmins(), refreshModules(), refreshApplications(), refreshSettings(), refreshBackups(), refreshAudit()])
     } catch (error) {
       setNoticeError(true)
       setNotice(error instanceof Error ? error.message : 'La operación no se pudo completar.')
+    }
+  }
+
+  const runBackupAction = async (payload: { action: 'create' } | { action: 'verify'; fileName: string }) => {
+    setBackupBusy(true)
+    try {
+      await runAction('/api/admin/backups', 'POST', payload)
+    } finally {
+      setBackupBusy(false)
     }
   }
 
@@ -304,9 +325,35 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
       : <p role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-5 text-sm text-amber-100">La API respondió, pero no devolvió los datos esperados. Vuelve a comprobar y revisa los logs de Next.js.</p>}
   </>
 
-  const renderBackups = () => <>
-    <SectionTitle title="Respaldos" description="Los respaldos requieren un destino persistente y un agente confiable; el panel no ejecuta comandos arbitrarios." />
-    <div className="rounded-xl border border-border bg-card p-5 sm:p-6"><div className="flex items-start gap-3"><CircleAlert aria-hidden="true" className="mt-0.5 text-amber-300" size={20} /><div><h3 className="font-medium">{backups?.data?.status === 'not_configured' ? 'Almacenamiento de respaldos no configurado' : 'Consultando configuración de respaldos'}</h3><p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{backups?.data?.message ?? 'Comprobando el esquema de almacenamiento. No se generan respaldos ficticios.'}</p></div></div></div>
+  const renderBackups = () <>
+    <SectionTitle
+      title="Respaldos de SQLite"
+      description="Crea y verifica copias manuales de la base local. Solo SUPER_ADMIN puede ejecutar estas operaciones."
+      action={<button type="button" disabled={!isSuperAdmin || backupBusy || backupsValidating} onClick={() => { if (window.confirm('¿Crear ahora una copia completa de la base local?')) void runBackupAction({ action: 'create' }) }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"><Archive size={15} aria-hidden="true" />{backupBusy ? 'Procesando…' : 'Crear copia ahora'}</button>}
+    />
+    {backupsLoading ? <p role="status" className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Consultando las copias locales…</p>
+      : backupsError ? <div role="alert" className="rounded-xl border border-rose-400/30 bg-rose-400/5 p-5 text-sm text-rose-200">No se pudo consultar el almacén de respaldos: {backupsError.message}</div>
+      : backups?.data ? <>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Metric label="Copias disponibles" value={backups.data.count} note="Archivos de respaldo encontrados" icon={Archive} />
+          <Metric label="Espacio de copias" value={formatBytes(backups.data.totalSizeBytes)} note={backups.data.directory} icon={Database} />
+          <Metric label="Base original" value={formatBytes(backups.data.databaseSizeBytes)} note={backups.data.integrity === 'ok' ? 'Integridad actual correcta' : 'Revisar integridad'} icon={Server} />
+        </div>
+        <div className="mt-4 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">{backups.data.message}</div>
+        <TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Copia', 'Creada', 'Tamaño', 'Estado', 'SHA-256', 'Acción'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">
+          {backups.data.backups.map((item) => <tr key={item.fileName}>
+            <td className="px-4 py-3 font-medium">{item.fileName}</td>
+            <td className="px-4 py-3 text-xs text-muted-foreground">{formatDate(item.createdAt)}</td>
+            <td className="px-4 py-3 text-xs text-muted-foreground">{formatBytes(item.sizeBytes)}</td>
+            <td className="px-4 py-3"><Status value={item.integrity === 'ok' ? 'success' : 'review'} /></td>
+            <td className="px-4 py-3 font-mono text-[10px] text-muted-foreground">{item.sha256 ? item.sha256.slice(0, 16) + '…' : 'Sin manifiesto'}</td>
+            <td className="px-4 py-3"><button type="button" disabled={!isSuperAdmin || backupBusy} onClick={() => { if (window.confirm('¿Verificar integridad, estructura y SHA-256 de esta copia?')) void runBackupAction({ action: 'verify', fileName: item.fileName }) }} className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50">Verificar</button></td>
+          </tr>)}
+          {backups.data.backups.length === 0 && <EmptyRow columns={6} label="Todavía no hay copias de seguridad. Usa «Crear copia ahora» para generar la primera." />}
+        </tbody></TableWrap>
+        {!isSuperAdmin && <p className="mt-3 text-xs text-amber-200">Solo SUPER_ADMIN puede crear y verificar copias.</p>}
+        <p className="mt-4 text-xs text-muted-foreground">Las copias incluyen la información de cuentas y sesiones y se guardan localmente bajo el perfil de Windows. No están cifradas por separado. La restauración asistida y la programación automática siguen pendientes.</p>
+      </> : <p role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-5 text-sm text-amber-100">La API no devolvió el inventario de respaldos.</p>}
   </>
 
   const content: Record<TabKey, React.ReactNode> = {
