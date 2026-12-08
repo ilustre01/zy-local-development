@@ -30,7 +30,7 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 12.3.4
+          version: 12.23.0
           run_install: false
 
       - name: Set up Node.js
@@ -55,7 +55,7 @@ jobs:
         run: node --check electron/main.cjs
 
       - name: Build NSIS installer
-        run: pnpm dlx electron-builder@26.18.1 --win nsis --x64 --publish never
+        run: pnpm dlx --allow-build=electron-winstaller electron-builder@26.18.1 --win nsis --x64 --publish never
 
       - name: Verify installer artifact
         shell: pwsh
