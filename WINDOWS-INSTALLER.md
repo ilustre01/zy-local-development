@@ -1,57 +1,73 @@
 # Instalador de Windows — ZY LOCAL
 
-## Qué genera
+## Qué instala
 
-La compilación produce un instalador NSIS x64:
+La compilación produce:
 
 `release/ZY-LOCAL-Setup-1.0.0-x64.exe`
 
-El instalador es por usuario, permite seleccionar el directorio, crea accesos directos en Inicio y en el escritorio, y no elimina los datos de usuario al desinstalar.
+Es un instalador NSIS para Windows 10/11 de 64 bits. Permite elegir la carpeta de instalación, crea accesos directos en Inicio y en el escritorio y conserva los datos de la aplicación al desinstalar.
 
-## Requisitos para compilar
+## Base de datos integrada
 
-- Windows 10/11 de 64 bits.
-- Node.js 24.
+ZY LOCAL utiliza **SQLite integrada**. La base de datos se crea automáticamente en el primer inicio de la aplicación y se mantiene dentro del perfil privado de Windows:
+
+`%APPDATA%\ZY LOCAL\data\zy-local.sqlite`
+
+No es necesario instalar ni configurar un servidor de base de datos. La aplicación no necesita PHP, MySQL, MariaDB, XAMPP, usuarios DB_ ni contraseñas de base de datos.
+
+El archivo de autenticación se guarda por separado en la carpeta privada de datos de ZY LOCAL. Se genera automáticamente y se utiliza para mantener seguras las sesiones y credenciales de la aplicación. No se debe borrar ese archivo ni la carpeta `data` mientras se quiera conservar el acceso a las cuentas existentes.
+
+La primera cuenta registrada en el equipo se convierte en `SUPER_ADMIN`. Las siguientes cuentas se crean con el rol normal `USER`. La creación de cuentas y la asignación inicial de roles se ejecutan en el servidor local.
+
+## Funcionamiento y privacidad
+
+- El servidor Next.js se inicia dentro del paquete Electron.
+- El servidor escucha solo en `127.0.0.1` y utiliza un puerto local libre.
+- Las peticiones administrativas se autorizan en el servidor.
+- SQLite guarda usuarios, sesiones, roles, permisos, módulos, ajustes y auditoría en el equipo.
+- No se expone un puerto de base de datos a la red.
+- El servidor local se cierra al salir de la aplicación.
+- Los datos se conservan al desinstalar; para eliminar también las cuentas se debe borrar la carpeta de datos de ZY LOCAL.
+
+El instalador no se conecta a XAMPP ni a un servidor MySQL/MariaDB. Las funciones de red o multimedia que se muestren como pendientes todavía necesitan sus servicios propios y no se consideran operativas por el simple hecho de instalar el panel.
+
+## Compilar manualmente
+
+Requisitos de compilación:
+
+- Windows 10/11 x64.
+- Node.js 24.23.0 o compatible.
 - Corepack y pnpm 12.23.0.
-- Conexión a Internet durante la primera instalación de dependencias y herramientas de compilación.
+- Internet durante la primera instalación de dependencias y herramientas de empaquetado.
 
-Desde la carpeta del proyecto:
+Desde la raíz del repositorio:
 
 ```powershell
 corepack enable
 corepack prepare pnpm@12.23.0 --activate
-pnpm install --frozen-lockfile
+pnpm install
 pnpm run typecheck
 pnpm run dist:win
 ```
 
-El comando `dist:win` construye Next.js, verifica que el servidor standalone pueda arrancar y genera el instalador NSIS.
+El comando crea el instalador en `release/`.
 
 ## Obtener el instalador desde GitHub
 
 1. Abre la pestaña **Actions** del repositorio.
-2. Entra en la ejecución correcta de **Windows Installer**.
+2. Selecciona la ejecución correcta de **Windows Installer**.
 3. Descarga el artefacto `zy-local-windows-installer-x64`.
-4. Descomprime el ZIP y ejecuta `ZY-LOCAL-Setup-1.0.0-x64.exe`.
+4. Extrae el ZIP y ejecuta `ZY-LOCAL-Setup-1.0.0-x64.exe`.
 
-Las ejecuciones de CI guardan el instalador como artefacto durante 14 días. La compilación no publica automáticamente una versión en Releases.
+Los artefactos de Actions se conservan durante 14 días. La compilación CI no publica automáticamente un Release.
 
-## Funcionamiento y privacidad
+## Alcance funcional
 
-La aplicación de escritorio inicia el servidor Next.js local en una dirección de loopback (`127.0.0.1`) y utiliza un puerto libre elegido al iniciar. No escucha en todas las interfaces de red. El proceso del servidor se cierra al salir de la aplicación. La telemetría de Vercel fue retirada del layout.
+Esta versión incluye el panel, el almacenamiento SQLite local, el inicio de sesión, el control de roles, usuarios, administradores delegados, permisos, catálogo de módulos, inventario de aplicaciones, ajustes y auditoría.
 
-El servidor web integrado no requiere instalar Node.js en el equipo donde se ejecuta el instalador.
-
-## Límites funcionales de esta versión
-
-Este instalador empaqueta la interfaz y el servidor Next.js que existen actualmente en el repositorio. **No convierte por sí solo el prototipo en una plataforma terminada.**
-
-En el código revisado, los módulos del panel todavía muestran estados de ejemplo y avisos de funciones pendientes. El repositorio tampoco contiene todavía un servicio/agente de Windows, un flujo real de registro e inicio de sesión, creación segura del administrador principal ni un panel administrativo funcional.
-
-El backend PHP actual expone únicamente comprobación de salud de base de datos y listado de módulos. PHP y MariaDB/XAMPP no se incluyen ni se instalan con este instalador y deben configurarse por separado antes de utilizar esas rutas.
-
-No se debe introducir una contraseña de base de datos dentro del instalador ni almacenar secretos en el repositorio.
+El servicio/agente de Windows, el inicio/detención de servicios reales, la biblioteca multimedia, las transferencias de archivos, las copias de seguridad programadas y la conectividad con otros dispositivos todavía requieren implementación y pruebas específicas. El panel los identifica como pendientes cuando aún no existe el servicio correspondiente; no genera datos ni estados ficticios.
 
 ## Firma digital
 
-El instalador generado por CI no está firmado con un certificado de editor. Windows puede mostrar una advertencia de SmartScreen. Para publicar a usuarios finales se debe configurar posteriormente un certificado de firma de código y proteger su clave en GitHub Actions Secrets.
+El instalador CI no está firmado con certificado de editor. Windows puede mostrar una advertencia de SmartScreen. Para distribución pública se recomienda configurar un certificado de firma de código y proteger su clave mediante GitHub Actions Secrets.

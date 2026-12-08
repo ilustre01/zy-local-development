@@ -29,3 +29,9 @@ yarn-error.log*
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local embedded database and runtime data
+.zy-local-data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

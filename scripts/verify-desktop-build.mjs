@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
+import crypto from 'node:crypto'
 
 const root = process.cwd()
 const standaloneDirectory = path.join(root, '.next', 'standalone')
@@ -16,9 +19,7 @@ for (const [label, file] of [
   ['recursos estáticos de Next.js', staticDirectory],
   ['carpeta public', publicDirectory],
 ]) {
-  if (!existsSync(file)) {
-    throw new Error(`Falta ${label}: ${file}`)
-  }
+  if (!existsSync(file)) throw new Error('Falta ' + label + ': ' + file)
 }
 
 async function getAvailablePort() {
@@ -39,56 +40,144 @@ async function getAvailablePort() {
 }
 
 const port = await getAvailablePort()
+const temporaryDataDirectory = mkdtempSync(path.join(os.tmpdir(), 'zy-local-smoke-'))
+const authSecret = crypto.randomBytes(48).toString('base64url')
 const child = spawn(process.execPath, [serverFile], {
   cwd: standaloneDirectory,
   env: {
-    ...process.env,
     NODE_ENV: 'production',
     NEXT_TELEMETRY_DISABLED: '1',
     HOSTNAME: '127.0.0.1',
     PORT: String(port),
+    BETTER_AUTH_URL: 'http://127.0.0.1:' + port,
+    BETTER_AUTH_SECRET: authSecret,
+    ZY_LOCAL_DATA_DIR: temporaryDataDirectory,
   },
   windowsHide: true,
   stdio: 'ignore',
 })
 
-let ready = false
+let serverStarted = false
 let lastError = 'El servidor todavía no responde.'
+const baseUrl = 'http://127.0.0.1:' + port
 const deadline = Date.now() + 60000
+
+async function getJson(url) {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5000),
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) throw new Error('HTTP ' + response.status + ' en ' + url)
+  return payload
+}
+
+async function signUp(name, username, email) {
+  const response = await fetch(baseUrl + '/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Referer: baseUrl + '/login' },
+    body: JSON.stringify({
+      name,
+      username,
+      email,
+      password: 'ZyLocal-Smoke-Test-2026!',
+    }),
+    signal: AbortSignal.timeout(10000),
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload?.error) {
+    throw new Error('El registro de prueba no se pudo completar (' + response.status + '): ' + JSON.stringify(payload))
+  }
+}
 
 try {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
-      throw new Error(`El servidor terminó con código ${child.exitCode} antes de responder.`)
+      throw new Error('El servidor terminó con código ' + child.exitCode + ' antes de responder.')
     }
-
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/`, {
+      const response = await fetch(baseUrl + '/', {
         cache: 'no-store',
         signal: AbortSignal.timeout(2000),
       })
       const html = await response.text()
-      if (!response.ok) {
-        lastError = `HTTP ${response.status}`
-      } else if (!html.includes('ZY LOCAL')) {
-        throw new Error('La página principal no contiene la marca esperada «ZY LOCAL».')
-      } else {
-        ready = true
+      if (!response.ok) lastError = 'HTTP ' + response.status
+      else if (!html.includes('ZY LOCAL')) throw new Error('La página principal no contiene la marca esperada «ZY LOCAL».')
+      else {
+        serverStarted = true
         break
       }
     } catch (error) {
       if (error instanceof Error && error.message.includes('marca esperada')) throw error
       lastError = error instanceof Error ? error.message : String(error)
     }
-
     await new Promise((resolve) => setTimeout(resolve, 300))
   }
 
-  if (!ready) {
-    throw new Error(`El servidor standalone no respondió dentro del tiempo permitido: ${lastError}`)
+  if (!serverStarted) throw new Error('El servidor standalone no respondió: ' + lastError)
+
+  const protectedResponse = await fetch(baseUrl + '/api/admin/overview', { cache: 'no-store' })
+  if (protectedResponse.status !== 401) {
+    throw new Error('El panel administrativo no protegió una petición sin sesión (HTTP ' + protectedResponse.status + ').')
   }
 
-  console.log('Verificación correcta: el servidor standalone inició y entregó la página principal ZY LOCAL.')
+  const health = await getJson(baseUrl + '/api/health')
+  if (health.database !== 'connected') {
+    throw new Error('La base SQLite no se inicializó correctamente: ' + String(health.message ?? health.database))
+  }
+  if (!Array.isArray(health.tables) || !health.tables.includes('user') || !health.tables.includes('auth_user_roles')) {
+    throw new Error('El esquema SQLite de autenticación no se creó correctamente.')
+  }
+
+  const modules = await getJson(baseUrl + '/api/modules')
+  if (!Array.isArray(modules.data) || modules.data.length < 5) {
+    throw new Error('El catálogo de módulos locales no se inicializó correctamente.')
+  }
+
+  const testSuffix = crypto.randomBytes(4).toString('hex')
+  const firstEmail = 'zy-local-owner-' + testSuffix + '@example.test'
+  const secondEmail = 'zy-local-user-' + testSuffix + '@example.test'
+  await signUp('ZY Local Smoke Owner', 'zyowner' + testSuffix, firstEmail)
+  await signUp('ZY Local Smoke User', 'zyuser' + testSuffix, secondEmail)
+
+  const databaseFile = path.join(temporaryDataDirectory, 'zy-local.sqlite')
+  if (!existsSync(databaseFile)) throw new Error('No se creó el archivo de base de datos SQLite.')
+
+  const db = new DatabaseSync(databaseFile)
+  try {
+    const roles = db.prepare(
+      'SELECT u.email, r.name AS role FROM "user" u JOIN auth_user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id WHERE u.email IN (?, ?) ORDER BY u.email',
+    ).all(firstEmail, secondEmail)
+    const ownerRole = roles.find((row) => row.email === firstEmail)?.role
+    const normalRole = roles.find((row) => row.email === secondEmail)?.role
+    if (ownerRole !== 'SUPER_ADMIN') {
+      throw new Error('La primera cuenta local no recibió el rol SUPER_ADMIN.')
+    }
+    if (normalRole !== 'USER') {
+      throw new Error('La segunda cuenta no recibió el rol USER.')
+    }
+  } finally {
+    db.close()
+  }
+
+  const verifiedHealth = await getJson(baseUrl + '/api/health')
+  if (verifiedHealth.superAdminExists !== true) {
+    throw new Error('El diagnóstico local no detectó la cuenta SUPER_ADMIN creada.')
+  }
+
+  console.log('Verificación correcta: Next.js inició, SQLite se creó, los módulos se cargaron y el registro asignó SUPER_ADMIN/USER correctamente.')
+  console.log('Tablas SQLite: ' + health.tableCount)
+  console.log('Módulos activos: ' + modules.data.length)
 } finally {
-  if (child.exitCode === null && !child.killed) child.kill()
+  if (child.exitCode === null && !child.killed) {
+    child.kill()
+    await new Promise((resolve) => {
+      const timeout = setTimeout(resolve, 2500)
+      child.once('exit', () => {
+        clearTimeout(timeout)
+        resolve()
+      })
+    })
+  }
+  rmSync(temporaryDataDirectory, { recursive: true, force: true })
 }

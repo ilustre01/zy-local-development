@@ -1,6 +1,7 @@
 'use strict'
 
 const { app, BrowserWindow, dialog, Menu, shell, utilityProcess } = require('electron')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
@@ -14,11 +15,12 @@ let logFile = null
 
 const APP_HOST = '127.0.0.1'
 const STARTUP_TIMEOUT_MS = 60000
+const APP_DATA_FOLDER = 'ZY LOCAL'
 
 function appendLog(message) {
   if (!logFile) return
   try {
-    fs.appendFileSync(logFile, String(message))
+    fs.appendFileSync(logFile, String(message), 'utf8')
   } catch {
     // Logging must never prevent the application from starting or closing.
   }
@@ -26,6 +28,32 @@ function appendLog(message) {
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function ensureDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true })
+  return directory
+}
+
+function getOrCreateAuthSecret(userDataDirectory) {
+  const secretFile = path.join(userDataDirectory, 'auth.secret')
+  try {
+    const descriptor = fs.openSync(secretFile, 'wx', 0o600)
+    try {
+      fs.writeFileSync(descriptor, crypto.randomBytes(48).toString('base64url'), 'utf8')
+      fs.fsyncSync(descriptor)
+    } finally {
+      fs.closeSync(descriptor)
+    }
+  } catch (error) {
+    if (!error || error.code !== 'EEXIST') throw error
+  }
+
+  const secret = fs.readFileSync(secretFile, 'utf8').trim()
+  if (secret.length < 48) {
+    throw new Error('El secreto de autenticación local no existe o está dañado. No se pudo desbloquear la base de datos.')
+  }
+  return secret
 }
 
 async function reserveLocalPort() {
@@ -89,20 +117,35 @@ async function startLocalServer() {
     )
   }
 
+  const userDataDirectory = ensureDirectory(app.getPath('userData'))
+  const databaseDirectory = ensureDirectory(path.join(userDataDirectory, 'data'))
+  const authSecret = getOrCreateAuthSecret(userDataDirectory)
   const port = await reserveLocalPort()
   appUrl = 'http://' + APP_HOST + ':' + port
 
-  // UtilityProcess runs the bundled server without enabling ELECTRON_RUN_AS_NODE.
+  const childEnvironment = {
+    ...process.env,
+    NODE_ENV: 'production',
+    NEXT_TELEMETRY_DISABLED: '1',
+    HOSTNAME: APP_HOST,
+    PORT: String(port),
+    BETTER_AUTH_URL: appUrl,
+    BETTER_AUTH_SECRET: authSecret,
+    ZY_LOCAL_DATA_DIR: databaseDirectory,
+    TZ: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  }
+
+  // Strip external database credentials, while preserving Windows runtime variables.
+  for (const key of Object.keys(childEnvironment)) {
+    if (/^(DB_|ZY_DB_|MYSQL_)/i.test(key) || key === 'DATABASE_URL') {
+      delete childEnvironment[key]
+    }
+  }
+
   serverProcess = utilityProcess.fork(serverFile, [], {
     cwd: serverDirectory,
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      NEXT_TELEMETRY_DISABLED: '1',
-      HOSTNAME: APP_HOST,
-      PORT: String(port),
-    },
-    serviceName: 'ZY LOCAL Next.js Server',
+    env: childEnvironment,
+    serviceName: 'ZY LOCAL Private Server',
     stdio: 'pipe',
   })
 
@@ -114,7 +157,7 @@ async function startLocalServer() {
   }
 
   serverProcess.on('spawn', () => {
-    appendLog('\n[ZY LOCAL] Servidor auxiliar iniciado. PID=' + serverProcess.pid + '\n')
+    appendLog('\n[ZY LOCAL] Servidor privado iniciado. PID=' + serverProcess.pid + '\n')
   })
 
   serverProcess.on('exit', (code) => {
@@ -206,7 +249,7 @@ function stopLocalServer() {
   if (serverProcess && !serverHasExited) {
     try {
       serverProcess.kill()
-      appendLog('\n[ZY LOCAL] Solicitud de cierre del servidor local enviada.\n')
+      appendLog('\n[ZY LOCAL] Solicitud de cierre del servidor privado enviada.\n')
     } catch (error) {
       appendLog('\n[ZY LOCAL] No se pudo cerrar limpiamente el servidor: ' + String(error) + '\n')
     }
@@ -220,6 +263,8 @@ if (!hasSingleInstance) {
 } else {
   app.setAppUserModelId('com.zy.local')
   app.whenReady().then(() => {
+    app.setPath('userData', path.join(app.getPath('appData'), APP_DATA_FOLDER))
+    ensureDirectory(app.getPath('userData'))
     Menu.setApplicationMenu(null)
     return boot()
   }).catch(async (error) => {

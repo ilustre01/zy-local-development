@@ -3,8 +3,10 @@ import './globals.css'
 
 export const metadata: Metadata = {
   title: 'ZY LOCAL — Tu mundo digital privado',
-  description: 'Centro digital privado para administrar servicios, archivos y aplicaciones en tu red local.',
+  description: 'Centro digital privado conectado desde el servidor Next.js a SQLite/SQLite en tu red local.',
   applicationName: 'ZY LOCAL',
+  keywords: ['ZY LOCAL', 'red local', 'servidor privado', 'Next.js', 'SQLite', 'SQLite'],
+  robots: { index: false, follow: false },
 }
 
 export const viewport: Viewport = {
@@ -22,7 +24,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es">
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        {children}
+      </body>
     </html>
   )
 }
