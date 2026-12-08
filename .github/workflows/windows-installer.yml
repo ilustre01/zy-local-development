@@ -1,0 +1,89 @@
+name: Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+      - "codex/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build and verify Windows x64 installer
+    runs-on: windows-2022
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.23.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.23.0
+          cache: pnpm
+
+      - name: Install dependencies and refresh lockfile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: TypeScript validation
+        run: pnpm run typecheck
+
+      - name: Build Next.js standalone server
+        run: pnpm run build
+
+      - name: Smoke-test standalone server
+        run: pnpm run verify:desktop
+
+      - name: Validate Electron main process syntax
+        run: node --check electron/main.cjs
+
+      - name: Build NSIS installer
+        run: pnpm exec electron-builder --win nsis --x64 --publish never
+
+      - name: Verify installer artifact
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path "release" -Filter "ZY-LOCAL-Setup-*.exe" -File | Select-Object -First 1
+          if (-not $installer) {
+            throw "No se generó el instalador NSIS de ZY LOCAL."
+          }
+          Write-Host "Installer: $($installer.FullName)"
+          Write-Host "Size: $($installer.Length) bytes"
+          Get-FileHash -Path $installer.FullName -Algorithm SHA256
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: zy-local-windows-installer-x64
+          path: release/ZY-LOCAL-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Persist refreshed lockfile on branch pushes
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pnpm-lock.yaml
+          if (-not (git diff --cached --quiet)) {
+            git commit -m "chore: sync lockfile for Windows installer"
+            git push
+          }

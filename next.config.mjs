@@ -1,8 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
+  // Produce a self-contained Next.js server for the Windows desktop package.
+  output: 'standalone',
+  poweredByHeader: false,
   images: {
     unoptimized: true,
   },
