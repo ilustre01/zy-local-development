@@ -19,7 +19,7 @@ Desde la carpeta del proyecto:
 
 ```powershell
 corepack enable
-corepack prepare pnpm@12.3.4 --activate
+corepack prepare pnpm@12.23.0 --activate
 pnpm install --frozen-lockfile
 pnpm run typecheck
 pnpm run dist:win
