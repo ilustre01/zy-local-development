@@ -239,7 +239,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
     <TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Módulo', 'Descripción', 'Estado', 'Acción'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{(modules?.data ?? []).map((module) => { const enabled = module.is_enabled === true || module.is_enabled === 1; const protectedModule = ['home', 'control'].includes(module.slug); return <tr key={module.slug}><td className="px-4 py-3 font-medium">{module.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{module.description ?? '—'}</td><td className="px-4 py-3"><Status value={enabled ? 'active' : 'disabled'} /></td><td className="px-4 py-3">{can('admin.modules.manage') && <button disabled={protectedModule} onClick={() => { if (window.confirm(`${enabled ? 'Desactivar' : 'Activar'} ${module.name}?`)) void runAction('/api/admin/modules', 'PATCH', { slug: module.slug, enabled: !enabled }) }} className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40">{enabled ? 'Desactivar' : 'Activar'}</button>}</td></tr>})}</tbody></TableWrap>
   </>
 
-  const renderServices = () <>
+  const renderServices = () => <>
     <SectionTitle title="Servicios locales" description="Estado real del proceso principal y catálogo de servicios registrados en SQLite." />
     {services?.runtime && <section className={`mb-4 rounded-xl border p-5 ${services.runtime.loopbackOnly ? 'border-emerald-400/20 bg-emerald-400/5' : 'border-amber-400/30 bg-amber-400/5'}`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
