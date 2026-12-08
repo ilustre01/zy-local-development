@@ -1,8 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
+  // Build a self-contained production server for the Windows desktop package.
+  output: 'standalone',
   images: {
     unoptimized: true,
   },

@@ -59,7 +59,7 @@ export function ZyLocalDashboard() {
         <div className="server-chip"><span className="server-icon"><Monitor size={16} /></span><span><strong>Mi servidor</strong><small>Windows · Agente pendiente</small></span><span className="chip-dot" /></div>
         <nav className="side-nav" aria-label="Navegación principal">
           <p className="nav-heading">PLATAFORMA</p>
-          {modules.map(({ name, icon: Icon }) => <button key={name} className={`nav-link ${active === name.replace('ZY ', '') ? 'selected' : ''}`} onClick={() => selectModule(name.replace('ZY ', ''))}><Icon size={17} strokeWidth={1.8} /><span>{name}</span>{name === 'ZY Control' && <span className="nav-live" />}</button>)}
+          {modules.map(({ name, icon: Icon, href }) => <button key={name} className={`nav-link ${active === href ? 'selected' : ''}`} onClick={() => selectModule(href)}><Icon size={17} strokeWidth={1.8} /><span>{name}</span>{name === 'ZY Control' && <span className="nav-live" />}</button>)}
         </nav>
         <div className="sidebar-bottom">
           <div className="help-card"><div className="help-icon"><CircleHelp size={16} /></div><div><strong>¿Necesitas ayuda?</strong><span>Guía de instalación</span></div><ArrowUpRight size={14} /></div>

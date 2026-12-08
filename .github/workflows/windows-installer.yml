@@ -1,0 +1,83 @@
+name: Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+      - windows-installer
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows x64 installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+
+      - name: Install dependencies and synchronize lockfile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Commit lockfile changes on branch pushes
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          if ! git diff --quiet -- pnpm-lock.yaml; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pnpm-lock.yaml
+            git commit -m "chore: synchronize pnpm lockfile for Windows installer"
+            git push
+          fi
+
+      - name: Type-check, build Next.js and create NSIS installer
+        run: pnpm run desktop:build
+
+      - name: Verify installer output and write SHA-256
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -Path release -Filter "*.exe" -File)
+          if ($installers.Count -eq 0) {
+            throw "The Windows installer was not generated."
+          }
+
+          $checksums = foreach ($installer in $installers) {
+            $hash = Get-FileHash -Path $installer.FullName -Algorithm SHA256
+            "$($hash.Hash.ToLower())  $($installer.Name)"
+          }
+
+          Set-Content -Path "release/SHA256SUMS.txt" -Value $checksums -Encoding ascii
+          Get-ChildItem release | Select-Object Name, Length
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZY-LOCAL-Windows-x64-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
