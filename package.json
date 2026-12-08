@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "verify:desktop": "node scripts/verify-desktop-build.mjs",
     "desktop": "pnpm run build && pnpm run verify:desktop && pnpm dlx --allow-build=electron electron@45.6.1 .",
-    "dist:win": "pnpm run build && pnpm run verify:desktop && pnpm dlx --allow-build=electron-winstaller electron-builder@26.18.1 --win nsis --x64 --publish never"
+    "dist:win": "pnpm run build && pnpm run verify:desktop && pnpm exec electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
@@ -33,7 +33,9 @@
     "@types/react-dom": "^19",
     "postcss": "^8.5",
     "tailwindcss": "^4.3.3",
-    "typescript": "5.7.3"
+    "typescript": "5.7.3",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.1"
   },
   "build": {
     "appId": "com.zy.local",
@@ -88,5 +90,7 @@
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
     }
-  }
+  },
+  "description": "Centro digital privado ZY LOCAL para uso local en Windows.",
+  "author": "Ilustre"
 }
