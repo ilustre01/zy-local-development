@@ -91,7 +91,8 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
-    }
+    },
+    "compression": "normal"
   },
   "description": "Centro digital privado ZY LOCAL para uso local en Windows.",
   "author": "Ilustre"
