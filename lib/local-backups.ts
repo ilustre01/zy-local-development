@@ -13,7 +13,7 @@ const REQUIRED_TABLES = [
   'user', 'session', 'account', 'verification', 'roles', 'permissions',
   'role_permissions', 'modules', 'services', 'settings', 'auth_bootstrap',
   'auth_user_roles', 'admin_user_controls', 'admin_user_permissions',
-  'admin_user_modules', 'admin_audit_logs', 'admin_applications', 'schema_migrations',
+  'admin_user_modules', 'admin_audit_logs', 'admin_applications', 'workspace_items', 'schema_migrations',
 ]
 
 type BackupManifest = {

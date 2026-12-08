@@ -53,6 +53,9 @@ const schema = [
 'CREATE INDEX IF NOT EXISTS idx_admin_audit_actor ON admin_audit_logs(actor_user_id)',
 'CREATE INDEX IF NOT EXISTS idx_admin_audit_entity ON admin_audit_logs(entity_type, entity_id)',
 `CREATE TABLE IF NOT EXISTS admin_applications (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, app_type TEXT NOT NULL, url TEXT, status TEXT NOT NULL DEFAULT 'installed', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+'CREATE TABLE IF NOT EXISTS workspace_items (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, module_slug TEXT NOT NULL REFERENCES modules(slug) ON DELETE CASCADE, kind TEXT NOT NULL, title TEXT NOT NULL, description TEXT, category TEXT, url TEXT, stored_name TEXT, original_name TEXT, mime_type TEXT, size_bytes INTEGER NOT NULL DEFAULT 0, is_favorite INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+'CREATE INDEX IF NOT EXISTS idx_workspace_user_module ON workspace_items(user_id, module_slug, updated_at)',
+'CREATE INDEX IF NOT EXISTS idx_workspace_user_favorites ON workspace_items(user_id, is_favorite, module_slug)',
 'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
 ].join(';\n') + ';'
 
@@ -102,6 +105,7 @@ function seedDatabase(db: DatabaseSync) {
 
   db.prepare('INSERT OR IGNORE INTO auth_bootstrap (singleton_id, initialized) VALUES (1, 0)').run()
   db.prepare("INSERT OR IGNORE INTO schema_migrations (version, checksum) VALUES ('001_local_embedded_sqlite', 'embedded-sqlite-v1')").run()
+  db.prepare("INSERT OR IGNORE INTO schema_migrations (version, checksum) VALUES ('002_personal_workspace_items', 'workspace-items-v1')").run()
 
   const insertSetting = db.prepare('INSERT OR IGNORE INTO settings (setting_key, setting_value, is_sensitive) VALUES (?, ?, 0)')
   for (const [key, value] of [
