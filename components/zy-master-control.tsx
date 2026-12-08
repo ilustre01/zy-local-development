@@ -327,6 +327,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
 
   const renderBackups = () => {
     return (
+    <>
     <SectionTitle
       title="Respaldos de SQLite"
       description="Crea y verifica copias manuales de la base local. Solo SUPER_ADMIN puede ejecutar estas operaciones."
