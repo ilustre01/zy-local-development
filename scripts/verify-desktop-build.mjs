@@ -17,7 +17,7 @@ for (const [label, file] of [
   ['carpeta public', publicDirectory],
 ]) {
   if (!existsSync(file)) {
-    throw new Error(\`Falta \${label}: \${file}\`)
+    throw new Error(`Falta ${label}: ${file}`)
   }
 }
 
@@ -59,17 +59,17 @@ const deadline = Date.now() + 60000
 try {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
-      throw new Error(\`El servidor terminó con código \${child.exitCode} antes de responder.\`)
+      throw new Error(`El servidor terminó con código ${child.exitCode} antes de responder.`)
     }
 
     try {
-      const response = await fetch(\`http://127.0.0.1:\${port}/\`, {
+      const response = await fetch(`http://127.0.0.1:${port}/`, {
         cache: 'no-store',
         signal: AbortSignal.timeout(2000),
       })
       const html = await response.text()
       if (!response.ok) {
-        lastError = \`HTTP \${response.status}\`
+        lastError = `HTTP ${response.status}`
       } else if (!html.includes('ZY LOCAL')) {
         throw new Error('La página principal no contiene la marca esperada «ZY LOCAL».')
       } else {
@@ -85,7 +85,7 @@ try {
   }
 
   if (!ready) {
-    throw new Error(\`El servidor standalone no respondió dentro del tiempo permitido: \${lastError}\`)
+    throw new Error(`El servidor standalone no respondió dentro del tiempo permitido: ${lastError}`)
   }
 
   console.log('Verificación correcta: el servidor standalone inició y entregó la página principal ZY LOCAL.')
