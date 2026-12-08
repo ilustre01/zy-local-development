@@ -3,7 +3,6 @@
 const { app, BrowserWindow, dialog, Menu, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
-const http = require('node:http')
 const net = require('node:net')
 const path = require('node:path')
 
@@ -60,11 +59,11 @@ async function waitForServer(url) {
 
   while (Date.now() - startedAt < STARTUP_TIMEOUT_MS) {
     if (serverStartError) {
-      throw new Error(\`No se pudo iniciar el servidor local: \${serverStartError.message}\`)
+      throw new Error(`No se pudo iniciar el servidor local: ${serverStartError.message}`)
     }
 
     if (serverProcess && serverProcess.exitCode !== null) {
-      throw new Error(\`El servidor local terminó antes de estar listo (código \${serverProcess.exitCode}).\`)
+      throw new Error(`El servidor local terminó antes de estar listo (código ${serverProcess.exitCode}).`)
     }
 
     try {
@@ -73,7 +72,7 @@ async function waitForServer(url) {
         signal: AbortSignal.timeout(2000),
       })
       if (response.ok) return
-      lastError = \`El servidor respondió con HTTP \${response.status}.\`
+      lastError = `El servidor respondió con HTTP ${response.status}.`
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
     }
@@ -81,7 +80,7 @@ async function waitForServer(url) {
     await delay(300)
   }
 
-  throw new Error(\`Tiempo de espera agotado al iniciar ZY LOCAL. \${lastError}\`)
+  throw new Error(`Tiempo de espera agotado al iniciar ZY LOCAL. ${lastError}`)
 }
 
 async function startLocalServer() {
@@ -95,7 +94,7 @@ async function startLocalServer() {
   }
 
   const port = await reserveLocalPort()
-  appUrl = \`http://\${APP_HOST}:\${port}\`
+  appUrl = `http://${APP_HOST}:${port}`
 
   serverProcess = spawn(process.execPath, [serverFile], {
     cwd: serverDirectory,
@@ -115,10 +114,10 @@ async function startLocalServer() {
   serverProcess.stderr.on('data', (chunk) => appendLog(chunk))
   serverProcess.once('error', (error) => {
     serverStartError = error
-    appendLog(\`\\n[ZY LOCAL] Error del proceso: \${error.stack || error}\\n\`)
+    appendLog(`\\n[ZY LOCAL] Error del proceso: ${error.stack || error}\\n`)
   })
   serverProcess.once('exit', (code, signal) => {
-    appendLog(\`\\n[ZY LOCAL] Servidor detenido. code=\${code}, signal=\${signal}\\n\`)
+    appendLog(`\\n[ZY LOCAL] Servidor detenido. code=${code}, signal=${signal}\\n`)
   })
 
   await waitForServer(appUrl)
@@ -179,20 +178,20 @@ async function createMainWindow() {
 
 async function boot() {
   logFile = path.join(app.getPath('userData'), 'zy-local-server.log')
-  appendLog(\`\\n[ZY LOCAL] Inicio \${new Date().toISOString()}\\n\`)
+  appendLog(`\\n[ZY LOCAL] Inicio ${new Date().toISOString()}\\n`)
 
   try {
     await startLocalServer()
     await createMainWindow()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    appendLog(\`\\n[ZY LOCAL] Error de inicio: \${error.stack || message}\\n\`)
+    appendLog(`\\n[ZY LOCAL] Error de inicio: ${error.stack || message}\\n`)
 
     await dialog.showMessageBox({
       type: 'error',
       title: 'No se pudo iniciar ZY LOCAL',
       message: 'ZY LOCAL no pudo iniciar su servidor privado en este equipo.',
-      detail: \`\${message}\\n\\nRegistro de diagnóstico: \${logFile}\`,
+      detail: `${message}\\n\\nRegistro de diagnóstico: ${logFile}`,
       buttons: ['Cerrar'],
       defaultId: 0,
     })
