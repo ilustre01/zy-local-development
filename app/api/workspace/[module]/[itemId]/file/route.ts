@@ -33,7 +33,12 @@ export async function GET(request: Request, context: RouteContext) {
     const name = (item.original_name || 'archivo').replace(/[\r\n"]/g, '_').slice(0, 180)
     const encodedName = encodeURIComponent(name).replace(/['()*]/g, (character) => '%' + character.charCodeAt(0).toString(16).toUpperCase())
     const mime = item.mime_type || 'application/octet-stream'
-    const inline = mime.startsWith('audio/') || mime.startsWith('video/') || mime === 'application/pdf' || mime.startsWith('image/')
+    const inlineMimeTypes = new Set([
+      'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/aac', 'audio/flac',
+      'video/mp4', 'video/webm', 'video/ogg', 'video/quicktime',
+      'application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
+    ])
+    const inline = inlineMimeTypes.has(mime.toLowerCase())
     const asciiName = name.replace(/[^\x20-\x7E]/g, '_').replace(/\\/g, '_') || 'archivo'
     return new Response(new Uint8Array(content), {
       headers: {

@@ -60,6 +60,10 @@ export async function POST(request: Request, context: RouteContext) {
   let file: File | null = null
 
   try {
+    const rawLength = Number(request.headers.get('content-length') ?? 0)
+    if (Number.isFinite(rawLength) && rawLength > MAX_WORKSPACE_UPLOAD_BYTES + 1024 * 1024) {
+      return NextResponse.json({ error: 'La solicitud supera el límite de 256 MB por archivo.' }, { status: 413 })
+    }
     const contentType = request.headers.get('content-type') ?? ''
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData()
@@ -97,7 +101,18 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     let stored: Awaited<ReturnType<typeof storeWorkspaceFile>> | null = null
-    if (file) stored = await storeWorkspaceFile(file)
+    if (file) {
+      const [usage] = await getDatabasePool().execute<Array<{ size_bytes: number }>>(
+        'SELECT COALESCE(SUM(size_bytes), 0) AS size_bytes FROM workspace_items WHERE user_id = ?',
+        [authorization.user.id],
+      )
+      const currentUsage = Number(usage[0]?.size_bytes ?? 0)
+      const userStorageLimit = 10 * 1024 * 1024 * 1024
+      if (!Number.isFinite(currentUsage) || currentUsage + file.size > userStorageLimit) {
+        return NextResponse.json({ error: 'Has alcanzado el límite de almacenamiento personal de 10 GB.' }, { status: 413 })
+      }
+      stored = await storeWorkspaceFile(file)
+    }
     const id = randomUUID()
     const kind = workspaceKind(module, Boolean(stored), Boolean(url))
     try {
