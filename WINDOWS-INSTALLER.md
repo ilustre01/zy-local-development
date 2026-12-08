@@ -12,7 +12,7 @@ El instalador es por usuario, permite seleccionar el directorio, crea accesos di
 
 - Windows 10/11 de 64 bits.
 - Node.js 24.
-- Corepack y pnpm 12.3.4.
+- Corepack y pnpm 12.23.0.
 - Conexión a Internet durante la primera instalación de dependencias y herramientas de compilación.
 
 Desde la carpeta del proyecto:
