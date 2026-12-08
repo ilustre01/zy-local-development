@@ -3,115 +3,184 @@
 import { useMemo, useState } from 'react'
 import useSWR from 'swr'
 import {
-  Activity, Archive, ArrowUpRight, Bell, Blocks, BookOpen, Check, ChevronDown,
-  CircleHelp, Clapperboard, CloudOff, Command, Database, FolderOpen, Gamepad2,
-  HardDrive, Headphones, LayoutDashboard, LockKeyhole, Menu, Monitor, Network,
-  Package, Search, Settings2, ShieldCheck, Signal, Sparkles, Wifi, X,
+  Activity, Archive, ArrowRight, ArrowUpRight, BookOpen, Boxes, Clapperboard,
+  Cloud, FolderOpen, Gamepad2, Globe, HardDrive, Headphones, Heart,
+  LayoutDashboard, LockKeyhole, LogIn, Menu, Monitor, Network, Package,
+  Search, Server, Settings, ShieldCheck, Sparkles, X,
 } from 'lucide-react'
+import { authClient } from '@/lib/auth-client'
 import { fetchZyJson, type ZyHealth, type ZyModuleResponse } from '@/lib/zy-api'
+import { ZyModuleWorkspace } from '@/components/zy-module-workspace'
 
-type ModuleItem = { slug: string; name: string; description: string; icon: typeof LayoutDashboard; href: string }
-const modules: ModuleItem[] = [
-  { slug: 'home', name: 'ZY Home', description: 'Resumen de tu espacio digital', icon: LayoutDashboard, href: 'Inicio' },
-  { slug: 'games', name: 'ZY Games', description: 'Servidores y juegos LAN', icon: Gamepad2, href: 'Juegos' },
-  { slug: 'cinema', name: 'ZY Cinema', description: 'Películas, series y vídeo', icon: Clapperboard, href: 'Multimedia' },
-  { slug: 'music', name: 'ZY Music', description: 'Tu biblioteca de audio', icon: Headphones, href: 'Música' },
-  { slug: 'files', name: 'ZY Files', description: 'Archivos y carpetas privadas', icon: FolderOpen, href: 'Archivos' },
-  { slug: 'apps', name: 'ZY Apps', description: 'Aplicaciones de la red', icon: Package, href: 'Aplicaciones' },
-  { slug: 'web', name: 'ZY Web', description: 'Herramientas web locales', icon: Blocks, href: 'Web local' },
-  { slug: 'library', name: 'ZY Library', description: 'Libros, guías y documentos', icon: BookOpen, href: 'Biblioteca' },
-  { slug: 'network', name: 'ZY Network', description: 'Dispositivos y conectividad', icon: Network, href: 'Red' },
-  { slug: 'control', name: 'ZY Control', description: 'Administración del sistema', icon: Settings2, href: 'Control' },
-  { slug: 'backup', name: 'ZY Backup', description: 'Copias de seguridad', icon: Archive, href: 'Copias' },
-]
+type ModuleInfo = { icon: typeof LayoutDashboard; section: string }
+const moduleInfo: Record<string, ModuleInfo> = {
+  home: { icon: LayoutDashboard, section: 'Inicio' },
+  games: { icon: Gamepad2, section: 'Juegos' },
+  cinema: { icon: Clapperboard, section: 'Multimedia' },
+  music: { icon: Headphones, section: 'Música' },
+  files: { icon: FolderOpen, section: 'Archivos' },
+  apps: { icon: Package, section: 'Aplicaciones' },
+  web: { icon: Globe, section: 'Web local' },
+  library: { icon: BookOpen, section: 'Biblioteca' },
+  network: { icon: Network, section: 'Red' },
+  control: { icon: Settings, section: 'Control' },
+  backup: { icon: Archive, section: 'Copias de seguridad' },
+}
 
-const moduleIcons: Record<string, ModuleItem['icon']> = Object.fromEntries(
-  modules.map(({ slug, icon }) => [slug, icon]),
-)
+async function getWorkspaceJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(body?.error || ('HTTP ' + response.status))
+  return body as T
+}
 
 export function ZyLocalDashboard() {
-  const [active, setActive] = useState('Inicio')
-  const [query, setQuery] = useState('')
+  const [active, setActive] = useState('home')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notice, setNotice] = useState('')
-  const [filter, setFilter] = useState('Todos')
-  const { data: health, error: healthError, isLoading: healthLoading } = useSWR<ZyHealth>('/api/health', fetchZyJson, { refreshInterval: 30000, revalidateOnFocus: true })
-  const { data: moduleResponse, error: moduleError, isLoading: modulesLoading } = useSWR<ZyModuleResponse>('/api/modules', fetchZyJson, { refreshInterval: 30000, revalidateOnFocus: true })
+  const [noticeError, setNoticeError] = useState(false)
+  const [query, setQuery] = useState('')
+  const { data: session, isPending: sessionPending } = authClient.useSession()
+  const { data: health, error: healthError, isLoading: healthLoading } = useSWR<ZyHealth>(
+    '/api/health', fetchZyJson, { refreshInterval: 30000 },
+  )
+  const { data: moduleResponse, error: moduleError, isLoading: modulesLoading } = useSWR<ZyModuleResponse>(
+    '/api/modules', fetchZyJson, { refreshInterval: 30000 },
+  )
+  const { data: summary } = useSWR<{
+    data: {
+      total: number
+      favorites: number
+      sizeBytes: number
+      modules: Record<string, { total: number; favorites: number; sizeBytes: number }>
+    }
+  }>(
+    session?.user ? '/api/workspace/summary' : null,
+    getWorkspaceJson,
+    { refreshInterval: 15000 },
+  )
+
   const moduleCatalog = useMemo(() => moduleResponse?.data
     .filter((record) => record.is_enabled === true || record.is_enabled === 1)
     .map((record) => ({
       slug: record.slug,
       name: record.name,
       description: record.description ?? 'Módulo local',
-      icon: moduleIcons[record.slug] ?? Blocks,
-      href: record.name.replace(/^ZY\s*/i, ''),
+      icon: moduleInfo[record.slug]?.icon ?? Boxes,
+      section: moduleInfo[record.slug]?.section ?? record.name,
     })) ?? [], [moduleResponse])
-  const filteredModules = useMemo(() => moduleCatalog.filter((module) =>
-    `${module.name} ${module.description}`.toLowerCase().includes(query.toLowerCase())
-    && (filter === 'Todos' || (filter === 'Multimedia' ? ['cinema', 'music'].includes(module.slug) : ['games', 'apps', 'web'].includes(module.slug)))
-  ), [moduleCatalog, query, filter])
-  const databaseStatus = healthLoading
-    ? { value: 'Comprobando', note: 'Consultando SQLite desde Next.js', tone: 'blue' }
-    : health?.database === 'connected'
-      ? { value: 'Conectada', note: 'Conexión y esquema verificados', tone: 'green' }
-      : health?.database === 'schema_incomplete'
-        ? { value: 'Esquema incompleto', note: health.message, tone: 'violet' }
-        : { value: 'Sin verificar', note: health?.message ?? healthError?.message ?? 'Servicio de diagnóstico no disponible', tone: 'violet' }
-  const statusCards = [
-    { title: 'Base de datos', ...databaseStatus, icon: Database },
-    { title: 'Servicios', value: 'Sin verificar', note: 'No hay monitor de servicios conectado', icon: Activity, tone: 'violet' },
-    { title: 'Almacenamiento', value: 'Sin verificar', note: 'No hay agente de Windows conectado', icon: HardDrive, tone: 'green' },
-  ]
-  const moduleSourceNote = moduleError
-    ? 'No se pudo cargar el catálogo desde la base de datos.'
-    : modulesLoading
-      ? 'Consultando el catálogo de SQLite…'
-      : moduleResponse ? 'Catálogo cargado desde la base de datos local.' : 'No hay módulos disponibles.'
+  const selected = moduleCatalog.find((item) => item.slug === active)
+  const visibleModules = moduleCatalog.filter((item) =>
+    (item.name + ' ' + item.description).toLowerCase().includes(query.toLowerCase()),
+  )
+  const signedIn = Boolean(session?.user)
+  const userName = session?.user?.name || session?.user?.email || 'Invitado'
+  const databaseOk = health?.database === 'connected'
 
-  const selectModule = (name: string) => {
-    setActive(name)
+  const showNotice = (message: string, failed = false) => {
+    setNotice(message)
+    setNoticeError(failed)
+  }
+
+  const selectModule = (slug: string) => {
+    if (slug === 'control' || slug === 'backup') {
+      window.location.href = '/admin'
+      return
+    }
+    setActive(slug)
     setMobileOpen(false)
-    if (name !== 'Inicio') setNotice(`${name}: el módulo está preparado para conectarse al servicio local.`)
-    else setNotice('')
+    setNotice('')
   }
 
   return (
-    <div className="zy-shell">
-      <aside className={`zy-sidebar ${mobileOpen ? 'zy-sidebar-open' : ''}`}>
-        <a className="zy-brand" href="#inicio" onClick={() => selectModule('Inicio')} aria-label="ZY Local inicio">
-          <span className="brand-mark"><span /></span>
-          <span className="brand-copy"><strong>ZY LOCAL</strong><small>PRIVATE NETWORK</small></span>
+    <div className="min-h-screen bg-[#080b12] text-slate-100">
+      <aside className={'fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col border-r border-slate-800 bg-[#0b1019] p-4 transition-transform lg:translate-x-0 ' + (mobileOpen ? 'translate-x-0' : '-translate-x-full')}>
+        <a href="/" className="flex items-center gap-3 border-b border-slate-800 px-2 pb-5 pt-2">
+          <span className="grid size-10 place-items-center rounded-xl border border-blue-400/30 bg-blue-500/10 text-lg font-bold text-blue-200">ZY</span>
+          <span><strong className="block text-sm tracking-[.18em]">ZY LOCAL</strong><small className="text-[9px] tracking-[.2em] text-slate-500">PRIVATE NETWORK</small></span>
         </a>
-        <div className="workspace-label">ESPACIO PERSONAL <ChevronDown size={13} /></div>
-        <div className="server-chip"><span className="server-icon"><Monitor size={16} /></span><span><strong>Mi servidor</strong><small>Windows · Agente pendiente</small></span><span className="chip-dot" /></div>
-        <nav className="side-nav" aria-label="Navegación principal">
-          <p className="nav-heading">PLATAFORMA</p>
-          {modules.map(({ name, icon: Icon }) => <button key={name} className={`nav-link ${active === name.replace('ZY ', '') ? 'selected' : ''}`} onClick={() => selectModule(name.replace('ZY ', ''))}><Icon size={17} strokeWidth={1.8} /><span>{name}</span>{name === 'ZY Control' && <span className="nav-live" />}</button>)}
+        <div className="my-4 flex items-center gap-3 rounded-xl border border-slate-800 bg-white/[.025] p-3">
+          <span className="grid size-9 place-items-center rounded-lg bg-blue-500/10 text-blue-200"><Monitor size={17} /></span>
+          <span className="min-w-0 flex-1"><strong className="block text-xs">Servidor local</strong><small className="block text-[10px] text-slate-500">127.0.0.1 · SQLite integrada</small></span>
+          <span className={'size-2 rounded-full ' + (databaseOk ? 'bg-emerald-400' : 'bg-amber-400')} />
+        </div>
+        <nav className="grid gap-1" aria-label="Secciones de ZY LOCAL">
+          <p className="px-3 pb-2 pt-3 text-[10px] font-semibold tracking-[.2em] text-slate-500">PLATAFORMA</p>
+          {moduleCatalog.map(({ slug, name, icon: Icon }) => (
+            <button key={slug} onClick={() => selectModule(slug)} className={'flex min-h-10 items-center gap-3 rounded-lg px-3 text-left text-sm transition ' + (active === slug ? 'bg-blue-500/15 text-blue-200 ring-1 ring-blue-400/20' : 'text-slate-400 hover:bg-white/5 hover:text-white')}>
+              <Icon size={17} /><span className="flex-1">{name}</span>{(slug === 'control' || slug === 'backup') && <span className="text-[9px] text-slate-500">ADMIN</span>}
+            </button>
+          ))}
         </nav>
-        <div className="sidebar-bottom">
-          <div className="help-card"><div className="help-icon"><CircleHelp size={16} /></div><div><strong>¿Necesitas ayuda?</strong><span>Guía de instalación</span></div><ArrowUpRight size={14} /></div>
-          <a className="profile-row" href="/login"><span className="avatar">ZY</span><span><strong>Iniciar sesión</strong><small>Acceso a ZY MASTER CONTROL</small></span><ChevronDown size={15} /></a>
+        <div className="mt-auto border-t border-slate-800 pt-4">
+          <a href="/diagnostics" className="mb-3 flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-400 hover:bg-white/5"><Activity size={15} />Diagnóstico local<ArrowUpRight className="ml-auto" size={13} /></a>
+          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-white/[.025] p-3">
+            <span className="grid size-9 place-items-center rounded-full bg-blue-500/15 text-xs font-semibold text-blue-200">{userName.slice(0, 1).toUpperCase()}</span>
+            <div className="min-w-0 flex-1"><strong className="block truncate text-xs">{sessionPending ? 'Comprobando…' : userName}</strong><small className="text-[10px] text-slate-500">{signedIn ? 'Sesión activa' : 'Acceso de invitado'}</small></div>
+            {signedIn
+              ? <button type="button" aria-label="Cerrar sesión" onClick={() => void authClient.signOut().then(() => window.location.reload())} className="rounded-md p-2 text-slate-400 hover:bg-white/5"><LockKeyhole size={15} /></button>
+              : <a href="/login" aria-label="Iniciar sesión" className="rounded-md p-2 text-blue-200 hover:bg-white/5"><LogIn size={15} /></a>}
+          </div>
         </div>
       </aside>
-      {mobileOpen && <button className="mobile-scrim" aria-label="Cerrar menú" onClick={() => setMobileOpen(false)} />}
-      <main className="zy-main" id="inicio">
-        <header className="topbar">
-          <button className="mobile-menu icon-button" aria-label="Abrir menú" onClick={() => setMobileOpen(true)}><Menu size={19} /></button>
-          <div className="breadcrumb"><span>Espacio personal</span><span className="crumb-slash">/</span><strong>{active}</strong></div>
-          <div className="top-actions"><label className="search-box"><Search size={16} /><input aria-label="Buscar módulos" placeholder="Buscar módulos..." value={query} onChange={(event) => setQuery(event.target.value)} /><kbd><Command size={11} /> K</kbd></label><button className="icon-button notification" aria-label="Notificaciones" onClick={() => setNotice('Las notificaciones estarán disponibles al conectar el módulo PHP correspondiente.')}><Bell size={17} /><i /></button><span className="top-divider" /><span className="local-indicator"><span /> LOCAL</span></div>
+
+      {mobileOpen && <button className="fixed inset-0 z-30 bg-black/60 lg:hidden" aria-label="Cerrar menú" onClick={() => setMobileOpen(false)} />}
+      <main className="min-h-screen lg:pl-[260px]">
+        <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-800 bg-[#080b12]/90 px-4 backdrop-blur sm:px-7">
+          <button type="button" onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 lg:hidden" aria-label="Abrir menú"><Menu size={19} /></button>
+          <div className="min-w-0 flex-1"><p className="text-[10px] text-slate-500">ZY LOCAL / ESPACIO PRIVADO</p><strong className="block truncate text-sm">{selected?.name ?? 'Inicio'}</strong></div>
+          <label className="hidden min-w-[180px] max-w-[280px] flex-1 items-center gap-2 rounded-lg border border-slate-800 bg-white/[.025] px-3 py-2 text-xs text-slate-500 sm:flex"><Search size={14} /><input className="w-full bg-transparent text-slate-200 outline-none placeholder:text-slate-600" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar secciones" /></label>
+          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-3 py-1.5 text-[10px] font-semibold tracking-wider text-emerald-200"><span className="size-1.5 rounded-full bg-emerald-400" />LOCAL</span>
         </header>
-        <div className="page-content">
-          <section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-line" /> TU RED, TU ESPACIO</div><h1>Todo en un mismo <span>lugar.</span></h1><p className="welcome-copy">Tu mundo digital privado, disponible en tu red local.</p></div><div className="date-pill"><span className="date-dot" /> ENTORNO LOCAL <span className="date-divider" /> <CloudOff size={14} /> DISEÑADO PARA OFFLINE</div></section>
-          <section className="hero-card"><div className="hero-grid" /><div className="hero-content"><div className="hero-badge"><Sparkles size={13} /> TU CENTRO DIGITAL</div><h2>Bienvenido a<br /><span>ZY LOCAL.</span></h2><p>Un espacio privado para tus archivos, juegos y contenido.<br className="desktop-break" /> Todo bajo tu control, dentro de tu propia red.</p><button className="primary-button" onClick={() => selectModule('Control')}>Explorar plataforma <ArrowUpRight size={15} /></button></div><div className="hero-visual" aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" /><div className="hero-core"><div className="core-glyph">ZY<span>.</span></div><small>LOCAL FIRST</small></div><div className="orbit-node node-a"><ShieldCheck size={16} /></div><div className="orbit-node node-b"><Database size={16} /></div><div className="orbit-node node-c"><Wifi size={16} /></div><div className="hero-caption"><span /> RED PRIVADA <span className="caption-divider">·</span> DATOS LOCALES</div></div><div className="hero-index">01 <span>/</span> 04</div></section>
-          <section className="stats-grid" aria-label="Estado actual del sistema">{statusCards.map(({ title, value, note, icon: Icon, tone }) => <article className="stat-card" key={title}><div className={`stat-icon ${tone}`}><Icon size={17} /></div><div className="stat-copy"><span>{title}</span><strong>{value}</strong><small><span className="status-muted" />{note}</small></div><span className="stat-arrow"><ArrowUpRight size={14} /></span></article>)}</section>
-          <section className="section-head"><div><div className="section-kicker">TU ECOSISTEMA</div><h2>Módulos de la plataforma</h2><p>{moduleSourceNote}</p></div><button className="text-link" onClick={() => selectModule('Control')}>Administrar módulos <ArrowUpRight size={14} /></button></section>
-          <div className="filter-row" role="group" aria-label="Filtrar módulos">{['Todos', 'Multimedia', 'Aplicaciones'].map((item) => <button className={`filter-chip ${filter === item ? 'active' : ''}`} key={item} onClick={() => setFilter(item)}>{item}</button>)}<span className="module-count">{filteredModules.length} MÓDULOS</span></div>
-          <section className="module-grid" aria-label="Módulos disponibles">{filteredModules.length > 0 ? filteredModules.map(({ name, description, icon: Icon, href }) => <button className="module-card" key={name} onClick={() => selectModule(href)}><span className="module-icon"><Icon size={18} strokeWidth={1.8} /></span><span className="module-card-copy"><strong>{name}</strong><small>{description}</small></span><span className="module-launch"><ArrowUpRight size={14} /></span></button>) : <p className="module-empty">No hay módulos que coincidan con esta búsqueda o filtro.</p>}</section>
-          <section className="bottom-grid"><article className="activity-panel"><div className="panel-heading"><div><div className="section-kicker">ESTADO DEL SISTEMA</div><h3>Actividad reciente</h3></div><button className="panel-action" onClick={() => setNotice('El agente local todavía no ha enviado actividad.')}>Ver registro <ArrowUpRight size={13} /></button></div><div className="empty-state"><span className="empty-icon"><Activity size={17} /></span><div><strong>Esperando al agente local</strong><p>La actividad aparecerá cuando el portal se conecte con el servicio de Windows.</p></div><span className="waiting-pill"><i /> SIN DATOS</span></div></article><article className="quick-panel"><div className="section-kicker">ACCESO RÁPIDO</div><h3>Tu espacio privado</h3><p>Los datos del servidor se mostrarán después de completar la instalación local.</p><a href="/diagnostics" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">Diagnóstico de conexión <ArrowUpRight size={13} /></a><div className="quick-row"><span className="quick-icon"><LockKeyhole size={15} /></span><span>Autenticación</span><span className="quick-value muted-value">Pendiente</span></div><div className="quick-row"><span className="quick-icon"><Signal size={15} /></span><span>Conectividad</span><span className="quick-value muted-value">Pendiente</span></div></article></section>
-          <footer className="footer"><span><span className="footer-mark">ZY</span> ZY LOCAL <span className="footer-copy">Tu mundo digital privado.</span></span><span className="footer-right"><span className="footer-status" /> FUNCIONAMIENTO LOCAL <span className="footer-version">v0.1 · PREPARACIÓN</span></span></footer>
+
+        <div className="mx-auto grid max-w-[1500px] gap-6 p-4 sm:p-7">
+          {active === 'home' || !selected ? (
+            <>
+              <section className="flex flex-wrap items-end justify-between gap-4">
+                <div><p className="text-xs font-semibold tracking-[.24em] text-blue-300">TU RED, TU ESPACIO</p><h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Bienvenido a <span className="text-blue-300">ZY LOCAL.</span></h1><p className="mt-2 text-sm text-slate-400">Tus herramientas, archivos y bibliotecas en un entorno privado.</p></div>
+                <div className="rounded-lg border border-slate-800 bg-white/[.025] px-3 py-2 text-xs text-slate-400"><Cloud className="mr-2 inline" size={14} />Diseñado para uso local</div>
+              </section>
+              <section className="relative overflow-hidden rounded-2xl border border-blue-400/20 bg-gradient-to-br from-[#14243a] via-[#111a29] to-[#0d121c] p-6 sm:p-9">
+                <div className="pointer-events-none absolute -right-20 -top-32 size-96 rounded-full border border-blue-300/10" /><div className="pointer-events-none absolute -right-2 -top-20 size-64 rounded-full border border-blue-300/10" />
+                <div className="relative max-w-2xl"><span className="inline-flex items-center gap-2 rounded-full border border-blue-300/20 bg-blue-300/10 px-3 py-1 text-[10px] font-semibold tracking-wider text-blue-200"><Sparkles size={13} />CENTRO DIGITAL PRIVADO</span><h2 className="mt-4 text-3xl font-semibold leading-tight sm:text-4xl">Todo organizado.<br /><span className="text-blue-300">Bajo tu control.</span></h2><p className="mt-3 max-w-xl text-sm leading-6 text-slate-300">Guarda enlaces, registra dispositivos y administra tus archivos y colecciones. Los datos de cada cuenta permanecen separados.</p><button onClick={() => selectModule('files')} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-blue-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-400">Abrir mis archivos <ArrowRight size={15} /></button></div>
+              </section>
+              <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  { label: 'Elementos guardados', value: summary?.data.total ?? '—', icon: Boxes },
+                  { label: 'Favoritos', value: summary?.data.favorites ?? '—', icon: Heart },
+                  { label: 'Almacenamiento privado', value: ((summary?.data.sizeBytes ?? 0) / 1024 / 1024).toFixed(1) + ' MB', icon: HardDrive },
+                  { label: 'Base local', value: healthLoading ? 'Verificando' : databaseOk ? 'Conectada' : 'Revisar', icon: Server },
+                ].map(({ label, value, icon: Icon }) => <article key={label} className="rounded-xl border border-slate-800 bg-[#101722] p-4"><Icon size={17} className="text-blue-300" /><span className="mt-3 block text-xs text-slate-500">{label}</span><strong className="mt-1 block text-2xl font-semibold tabular-nums">{value}</strong></article>)}
+              </section>
+              <section>
+                <div className="mb-3 flex items-end justify-between"><div><p className="text-[10px] font-semibold tracking-[.2em] text-slate-500">TU ECOSISTEMA</p><h2 className="mt-1 text-lg font-semibold">Todas las secciones</h2></div><span className="text-xs text-slate-500">{moduleCatalog.length} módulos</span></div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleModules.filter((item) => item.slug !== 'home').map(({ slug, name, description, icon: Icon }) => (
+                    <button key={slug} onClick={() => selectModule(slug)} className="group flex min-h-24 items-center gap-4 rounded-xl border border-slate-800 bg-[#101722] p-4 text-left transition hover:border-blue-400/30 hover:bg-[#141f30]">
+                      <span className="grid size-11 place-items-center rounded-xl bg-blue-500/10 text-blue-200"><Icon size={20} /></span>
+                      <span className="min-w-0 flex-1"><strong className="block text-sm">{name}</strong><small className="mt-1 block text-xs leading-5 text-slate-500">{description}</small><small className="mt-2 inline-block text-[10px] text-blue-300">{summary?.data.modules[slug]?.total ?? 0} elementos personales</small></span>
+                      <ArrowUpRight size={15} className="text-slate-600 transition group-hover:text-blue-200" />
+                    </button>
+                  ))}
+                </div>
+                {moduleError && <p className="mt-3 text-xs text-amber-200">No se pudo cargar el catálogo de secciones.</p>}
+                {modulesLoading && <p className="mt-3 text-xs text-slate-500">Consultando módulos locales…</p>}
+              </section>
+              <section className="grid gap-3 md:grid-cols-2">
+                <article className="rounded-xl border border-slate-800 bg-[#101722] p-5"><div className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={17} className="text-emerald-300" />Privacidad por cuenta</div><p className="mt-2 text-xs leading-5 text-slate-500">Cada elemento y archivo está asociado a la cuenta que lo creó. Las rutas de descarga requieren sesión y propiedad del recurso.</p></article>
+                <article className="rounded-xl border border-slate-800 bg-[#101722] p-5"><div className="flex items-center gap-2 text-sm font-semibold"><HardDrive size={17} className="text-blue-300" />Almacenamiento local</div><p className="mt-2 text-xs leading-5 text-slate-500">Los archivos se guardan en el directorio privado de datos de ZY LOCAL, no en un servicio externo.</p></article>
+              </section>
+              {healthError && <p className="text-xs text-amber-200">No se pudo comprobar el estado de SQLite: {healthError.message}</p>}
+            </>
+          ) : !signedIn ? (
+            <section className="rounded-2xl border border-slate-800 bg-[#101722] p-8 text-center"><LockKeyhole className="mx-auto text-blue-300" size={28} /><h1 className="mt-4 text-xl font-semibold">Inicia sesión para abrir {selected.name}</h1><p className="mt-2 text-sm text-slate-400">Cada usuario tiene una biblioteca privada e independiente.</p><a href="/login" className="mt-5 inline-flex items-center gap-2 rounded-lg bg-blue-500 px-4 py-2 text-sm font-semibold text-white"><LogIn size={15} />Iniciar sesión</a></section>
+          ) : (
+            <ZyModuleWorkspace moduleSlug={active} onNotice={showNotice} />
+          )}
+          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4 text-[10px] text-slate-600"><span>ZY LOCAL · PRIVATE NETWORK</span><span>SQLite integrada · {databaseOk ? 'Conectada' : healthLoading ? 'Comprobando' : 'Revisar'}</span></footer>
         </div>
       </main>
-      {notice && <div className="notice-toast" role="status"><span className="toast-check"><Check size={14} /></span><span>{notice}</span><button aria-label="Cerrar aviso" onClick={() => setNotice('')}><X size={15} /></button></div>}
+      {notice && <div role="status" className={'fixed bottom-5 right-5 z-50 flex max-w-[min(420px,calc(100vw-40px))] items-center gap-3 rounded-xl border px-4 py-3 text-sm shadow-2xl ' + (noticeError ? 'border-rose-400/30 bg-[#24151a] text-rose-100' : 'border-emerald-400/30 bg-[#10231e] text-emerald-100')}><span className="flex-1">{notice}</span><button aria-label="Cerrar aviso" onClick={() => setNotice('')}><X size={15} /></button></div>}
     </div>
   )
 }
