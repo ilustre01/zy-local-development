@@ -323,9 +323,10 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
         <div className="mt-5"><TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Tabla', 'Motor', 'Tamaño aproximado'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{database.data.tables.map((table: any) => <tr key={table.name}><td className="px-4 py-3 font-medium">{table.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{table.engine ?? '—'}</td><td className="px-4 py-3 text-xs text-muted-foreground">{formatBytes(table.sizeBytes)}</td></tr>)}</tbody></TableWrap></div>
       </>
       : <p role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-5 text-sm text-amber-100">La API respondió, pero no devolvió los datos esperados. Vuelve a comprobar y revisa los logs de Next.js.</p>}
-  </>
+  </>;
 
-  const renderBackups = () => <>
+  const renderBackups = () => {
+    return (
     <SectionTitle
       title="Respaldos de SQLite"
       description="Crea y verifica copias manuales de la base local. Solo SUPER_ADMIN puede ejecutar estas operaciones."
@@ -355,6 +356,8 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
         <p className="mt-4 text-xs text-muted-foreground">Las copias incluyen la información de cuentas y sesiones y se guardan localmente bajo el perfil de Windows. No están cifradas por separado. La restauración asistida y la programación automática siguen pendientes.</p>
       </> : <p role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-5 text-sm text-amber-100">La API no devolvió el inventario de respaldos.</p>}
   </>
+    )
+  }
 
   const content: Record<TabKey, React.ReactNode> = {
     overview: renderOverview(),
