@@ -63,8 +63,9 @@ let lastError = 'El servidor todavía no responde.'
 const baseUrl = 'http://127.0.0.1:' + port
 const deadline = Date.now() + 60000
 
-async function getJson(url) {
+async function getJson(url, init = {}) {
   const response = await fetch(url, {
+    ...init,
     cache: 'no-store',
     signal: AbortSignal.timeout(5000),
   })
