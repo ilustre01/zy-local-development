@@ -48,11 +48,16 @@ jobs:
       - name: Build Next.js standalone server
         run: pnpm run build
 
+      - name: Test signed Windows agent command protocol
+        run: node scripts/test-service-agent-protocol.mjs
+
       - name: Smoke-test standalone server
         run: pnpm run verify:desktop
 
-      - name: Validate Electron main process syntax
-        run: node --check electron/main.cjs
+      - name: Validate Electron source syntax
+        run: |
+          node --check electron/main.cjs
+          node --check electron/service-agent-protocol.cjs
 
       - name: Build NSIS installer
         run: pnpm exec electron-builder --win nsis --x64 --publish never

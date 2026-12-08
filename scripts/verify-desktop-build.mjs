@@ -229,6 +229,33 @@ try {
     throw new Error('La copia creada no apareció en el inventario local.')
   }
 
+  const userAgentControl = await fetch(baseUrl + '/api/admin/services/control', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Cookie: userCookie },
+    body: JSON.stringify({ action: 'restart-core' }),
+  })
+  if (userAgentControl.status !== 403) {
+    throw new Error('Una cuenta USER pudo solicitar el control del agente local (HTTP ' + userAgentControl.status + ').')
+  }
+
+  const ownerAgentControl = await fetch(baseUrl + '/api/admin/services/control', {
+    method: 'POST',
+    headers: backupHeaders,
+    body: JSON.stringify({ action: 'restart-core' }),
+  })
+  if (ownerAgentControl.status !== 503) {
+    throw new Error('Un runtime sin agente Electron aceptó una orden de control (HTTP ' + ownerAgentControl.status + ').')
+  }
+
+  const serviceInventoryResponse = await fetch(baseUrl + '/api/admin/services', {
+    headers: { Accept: 'application/json', Cookie: ownerCookie },
+  })
+  const serviceInventory = await serviceInventoryResponse.json().catch(() => null)
+  if (!serviceInventoryResponse.ok || serviceInventory?.actions?.restartCore !== false || serviceInventory?.agent?.online !== false) {
+    throw new Error('El inventario de servicios no mantuvo el control bloqueado sin un agente Electron activo.')
+  }
+
+  console.log('Control del agente: USER bloqueado (403) y runtime sin Electron bloqueado (503).')
   console.log('Verificación correcta: Next.js, SQLite, roles y autenticación se inicializaron.')
   console.log('Copia SQLite: creada, inventariada y verificada mediante PRAGMA quick_check + SHA-256.')
   console.log('Tablas SQLite: ' + health.tableCount)

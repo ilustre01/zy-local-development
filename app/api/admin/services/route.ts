@@ -2,6 +2,7 @@ import type { RowDataPacket } from '@/lib/db-types'
 import { adminJson, requirePermission, safeErrorResponse } from '@/lib/admin-api'
 import { getDatabasePool } from '@/lib/db'
 import { getLocalRuntimeDiagnostics } from '@/lib/runtime'
+import { readServiceAgentSnapshot } from '@/lib/service-agent'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -24,6 +25,7 @@ export async function GET(request: Request) {
        FROM services ORDER BY name`,
     )
     const runtime = getLocalRuntimeDiagnostics()
+    const agent = await readServiceAgentSnapshot()
     const embeddedServer = {
       slug: 'zy-local-core',
       name: 'Servidor integrado ZY LOCAL',
@@ -40,11 +42,15 @@ export async function GET(request: Request) {
     return adminJson({
       data: [embeddedServer, ...registeredServices],
       runtime,
+      agent,
       actions: {
         start: false,
         stop: false,
         restart: false,
-        reason: 'El servidor integrado está activo y supervisado por Electron. Los servicios adicionales necesitan un agente local específico; no se ejecutan comandos arbitrarios desde el panel.',
+        restartCore: runtime.controller === 'electron' && agent.online && agent.coreServerRunning && agent.capabilities.includes('restart-core'),
+        reason: agent.online
+          ? 'El agente local solo acepta acciones firmadas y permitidas. No ejecuta comandos libres ni controla servicios externos todavía.'
+          : 'El agente local solo está disponible dentro de la aplicación de escritorio ZY LOCAL. Los servicios externos siguen sin controles de ejecución.',
       },
     })
   } catch (error) {

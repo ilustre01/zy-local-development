@@ -3,6 +3,7 @@
 const { app, BrowserWindow, dialog, Menu, shell, utilityProcess } = require('electron')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
+const { verifySignedServiceAgentCommand } = require('./service-agent-protocol.cjs')
 const net = require('node:net')
 const path = require('node:path')
 
@@ -12,6 +13,10 @@ let serverExitCode = null
 let mainWindow = null
 let appUrl = null
 let logFile = null
+let agentSecret = null
+let agentTimer = null
+let agentLastCommand = null
+let processingAgentCommands = false
 
 const APP_HOST = '127.0.0.1'
 const STARTUP_TIMEOUT_MS = 60000
@@ -107,7 +112,7 @@ async function waitForServer(url) {
   throw new Error('Tiempo de espera agotado al iniciar ZY LOCAL. ' + lastError)
 }
 
-async function startLocalServer() {
+async function startLocalServer(preferredPort = null) {
   const serverDirectory = resolveServerDirectory()
   const serverFile = path.join(serverDirectory, 'server.js')
 
@@ -120,7 +125,8 @@ async function startLocalServer() {
   const userDataDirectory = ensureDirectory(app.getPath('userData'))
   const databaseDirectory = ensureDirectory(path.join(userDataDirectory, 'data'))
   const authSecret = getOrCreateAuthSecret(userDataDirectory)
-  const port = await reserveLocalPort()
+  agentSecret = authSecret
+  const port = preferredPort || await reserveLocalPort()
   appUrl = 'http://' + APP_HOST + ':' + port
 
   const childEnvironment = {
@@ -168,6 +174,174 @@ async function startLocalServer() {
   })
 
   await waitForServer(appUrl)
+}
+
+
+function getServiceAgentDirectory() {
+  return path.join(app.getPath('userData'), 'data', 'agent')
+}
+
+function writeServiceAgentStatus(online = true) {
+  const directory = getServiceAgentDirectory()
+  const statusFile = path.join(directory, 'status.json')
+  const temporaryFile = statusFile + '.' + process.pid + '.tmp'
+
+  try {
+    ensureDirectory(directory)
+    const status = {
+      version: 1,
+      online,
+      controller: 'electron',
+      heartbeatAt: new Date().toISOString(),
+      processId: process.pid,
+      coreServerPid: serverProcess && !serverHasExited ? serverProcess.pid : null,
+      coreServerRunning: Boolean(serverProcess && !serverHasExited),
+      capabilities: ['restart-core'],
+      lastCommand: agentLastCommand,
+    }
+    fs.writeFileSync(temporaryFile, JSON.stringify(status), { encoding: 'utf8', mode: 0o600 })
+    fs.renameSync(temporaryFile, statusFile)
+  } catch (error) {
+    appendLog('\n[ZY LOCAL AGENT] No se pudo actualizar el estado: ' + String(error) + '\n')
+    try { fs.rmSync(temporaryFile, { force: true }) } catch { /* Best effort cleanup. */ }
+  }
+}
+
+async function restartLocalServer() {
+  const previousProcess = serverProcess
+  const previousPort = appUrl ? Number(new URL(appUrl).port) : null
+
+  if (previousProcess && !serverHasExited) {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        previousProcess.removeListener('exit', onExit)
+        reject(new Error('El servidor no terminó dentro del límite de 15 segundos.'))
+      }, 15000)
+      const onExit = () => {
+        clearTimeout(timeout)
+        resolve()
+      }
+      previousProcess.once('exit', onExit)
+      try {
+        previousProcess.kill()
+      } catch (error) {
+        clearTimeout(timeout)
+        previousProcess.removeListener('exit', onExit)
+        reject(error)
+      }
+    })
+  }
+
+  serverProcess = null
+  serverHasExited = false
+  serverExitCode = null
+  await startLocalServer(previousPort)
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    await mainWindow.loadURL(appUrl)
+    mainWindow.show()
+  }
+}
+
+async function processServiceAgentCommands() {
+  if (processingAgentCommands || !agentSecret) return
+  processingAgentCommands = true
+
+  try {
+    const directory = path.join(getServiceAgentDirectory(), 'commands')
+    let names = []
+    try {
+      names = fs.readdirSync(directory).sort()
+    } catch (error) {
+      if (!error || error.code !== 'ENOENT') {
+        appendLog('\n[ZY LOCAL AGENT] No se pudo leer la cola: ' + String(error) + '\n')
+      }
+      return
+    }
+
+    for (const name of names) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i.test(name)) continue
+      const filePath = path.join(directory, name)
+
+      try {
+        const fileInfo = fs.lstatSync(filePath)
+        if (!fileInfo.isFile() || fileInfo.size > 16384) {
+          fs.rmSync(filePath, { force: true })
+          continue
+        }
+
+        const rawCommand = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+        fs.rmSync(filePath, { force: true })
+        const command = verifySignedServiceAgentCommand(rawCommand, agentSecret)
+
+        if (!command || command.id + '.json' !== name || command.action !== 'restart-core') {
+          appendLog('\n[ZY LOCAL AGENT] Se descartó una orden inválida o no autorizada.\n')
+          continue
+        }
+
+        agentLastCommand = {
+          id: command.id,
+          action: command.action,
+          status: 'running',
+          completedAt: null,
+          message: 'Reinicio solicitado por un SUPER_ADMIN.',
+        }
+        writeServiceAgentStatus()
+        await delay(400)
+
+        try {
+          await restartLocalServer()
+          agentLastCommand = {
+            id: command.id,
+            action: command.action,
+            status: 'success',
+            completedAt: new Date().toISOString(),
+            message: 'Servidor integrado reiniciado correctamente.',
+          }
+          appendLog('\n[ZY LOCAL AGENT] Reinicio controlado completado. command=' + command.id + '\n')
+        } catch (error) {
+          agentLastCommand = {
+            id: command.id,
+            action: command.action,
+            status: 'failed',
+            completedAt: new Date().toISOString(),
+            message: error instanceof Error ? error.message : String(error),
+          }
+          appendLog('\n[ZY LOCAL AGENT] Falló el reinicio controlado: ' + String(error) + '\n')
+        }
+
+        writeServiceAgentStatus()
+        return
+      } catch (error) {
+        try { fs.rmSync(filePath, { force: true }) } catch { /* Best effort cleanup. */ }
+        appendLog('\n[ZY LOCAL AGENT] Se descartó una entrada ilegible: ' + String(error) + '\n')
+      }
+    }
+  } finally {
+    processingAgentCommands = false
+  }
+}
+
+function startServiceAgent() {
+  if (!agentSecret || agentTimer) return
+  ensureDirectory(path.join(getServiceAgentDirectory(), 'commands'))
+  writeServiceAgentStatus(true)
+
+  agentTimer = setInterval(() => {
+    writeServiceAgentStatus(true)
+    void processServiceAgentCommands().catch((error) => {
+      appendLog('\n[ZY LOCAL AGENT] Error procesando la cola: ' + String(error) + '\n')
+    })
+  }, 1000)
+  if (typeof agentTimer.unref === 'function') agentTimer.unref()
+}
+
+function stopServiceAgent() {
+  if (agentTimer) {
+    clearInterval(agentTimer)
+    agentTimer = null
+  }
+  writeServiceAgentStatus(false)
 }
 
 async function createMainWindow() {
@@ -229,6 +403,7 @@ async function boot() {
 
   try {
     await startLocalServer()
+    startServiceAgent()
     await createMainWindow()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -286,7 +461,10 @@ if (!hasSingleInstance) {
     }
   })
 
-  app.on('before-quit', stopLocalServer)
+  app.on('before-quit', () => {
+    stopServiceAgent()
+    stopLocalServer()
+  })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })

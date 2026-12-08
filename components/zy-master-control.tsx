@@ -7,7 +7,7 @@ import { authClient } from '@/lib/auth-client'
 import {
   Activity, AppWindow, Archive, ArrowLeft, Blocks, Check, ChevronRight,
   CircleAlert, Database, Gauge, LayoutDashboard, LockKeyhole, Menu, Network, RefreshCw,
-  Search, Server, Settings, Shield, ShieldCheck, Users, X,
+  RotateCw, Search, Server, Settings, Shield, ShieldCheck, Users, X,
 } from 'lucide-react'
 
 type TabKey = 'overview' | 'users' | 'admins' | 'modules' | 'services' | 'applications' | 'settings' | 'audit' | 'database' | 'backups'
@@ -17,9 +17,11 @@ type AdminRow = UserRow & { permissions: string | null; modules: string | null }
 type ModuleRow = { slug: string; name: string; description: string | null; is_enabled: number | boolean; sort_order: number }
 type ServiceRow = { slug: string; name: string; service_type: string; status: string; last_checked_at: string | null; configured: number; local_url?: string | null; process_id?: number; uptime_seconds?: number }
 type ServiceRuntime = { processId: number; uptimeSeconds: number; host: string; port: number | null; loopbackOnly: boolean; controller: 'electron' | 'node' | 'smoke-test' }
+type ServiceAgentSnapshot = { online: boolean; controller: string; heartbeatAt: string | null; processId: number | null; coreServerRunning: boolean; capabilities: string[]; lastCommand: { id: string; action: string; status: 'running' | 'success' | 'failed'; completedAt: string | null; message: string | null } | null }
 type ServiceResponse = AdminResponse<ServiceRow[]> & {
   runtime?: ServiceRuntime
-  actions?: { start: boolean; stop: boolean; restart: boolean; reason: string }
+  agent?: ServiceAgentSnapshot
+  actions?: { start: boolean; stop: boolean; restart: boolean; restartCore: boolean; reason: string }
 }
 type AppRow = { id: number; name: string; app_type: string; url: string | null; status: string; updated_at: string }
 type BackupEntry = { fileName: string; createdAt: string; sizeBytes: number; sha256: string | null; integrity: string; integrityCheckedAt: string | null }
@@ -102,7 +104,7 @@ function Metric({ label, value, note, icon: Icon }: { label: string; value: stri
 
 function Status({ value }: { value: string }) {
   const positive = ['active', 'running', 'installed', 'connected', 'operational', 'success'].includes(value.toLowerCase())
-  const negative = ['suspended', 'error', 'failed', 'denied'].includes(value.toLowerCase())
+  const negative = ['suspended', 'error', 'failed', 'denied', 'offline'].includes(value.toLowerCase())
   return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${positive ? 'bg-emerald-400/10 text-emerald-300' : negative ? 'bg-rose-400/10 text-rose-300' : 'bg-muted text-muted-foreground'}`}><span className="size-1.5 rounded-full bg-current" />{value}</span>
 }
 
@@ -127,6 +129,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
   const [newApp, setNewApp] = useState({ name: '', appType: 'Web', url: '' })
   const [setting, setSetting] = useState({ key: 'platform.name', value: '' })
   const [backupBusy, setBackupBusy] = useState(false)
+  const [serviceControlBusy, setServiceControlBusy] = useState(false)
   const router = useRouter()
 
   const { data: overview, error: overviewError, mutate: refreshOverview } = useSWR<AdminResponse<Record<string, any>>>('/api/admin/overview', getAdminJson, { refreshInterval: 30000 })
@@ -137,7 +140,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
     getAdminJson,
   )
   const { data: modules, mutate: refreshModules } = useSWR<AdminResponse<ModuleRow[]>>(active === 'modules' || active === 'admins' ? '/api/admin/modules' : null, getAdminJson)
-  const { data: services } = useSWR<ServiceResponse>(active === 'services' ? '/api/admin/services' : null, getAdminJson)
+  const { data: services, mutate: refreshServices } = useSWR<ServiceResponse>(active === 'services' ? '/api/admin/services' : null, getAdminJson, { refreshInterval: 2500 })
   const { data: applications, mutate: refreshApplications } = useSWR<AdminResponse<AppRow[]>>(active === 'applications' ? '/api/admin/applications' : null, getAdminJson)
   const { data: settings, mutate: refreshSettings } = useSWR<AdminResponse<{ setting_key: string; setting_value: string | null; updated_at: string }[]>>(active === 'settings' ? '/api/admin/settings' : null, getAdminJson)
   const { data: audit, mutate: refreshAudit } = useSWR<AdminResponse<any[]>>(active === 'audit' ? '/api/admin/audit' : null, getAdminJson)
@@ -178,7 +181,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error ?? 'La operación no se pudo completar.')
       setNotice(typeof body.message === 'string' ? body.message : 'Cambios guardados y registrados en auditoría.')
-      await Promise.all([refreshOverview(), refreshUsers(), refreshAdmins(), refreshModules(), refreshApplications(), refreshSettings(), refreshBackups(), refreshAudit()])
+      await Promise.all([refreshOverview(), refreshUsers(), refreshAdmins(), refreshModules(), refreshServices(), refreshApplications(), refreshSettings(), refreshBackups(), refreshAudit()])
     } catch (error) {
       setNoticeError(true)
       setNotice(error instanceof Error ? error.message : 'La operación no se pudo completar.')
@@ -191,6 +194,16 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
       await runAction('/api/admin/backups', 'POST', payload)
     } finally {
       setBackupBusy(false)
+    }
+  }
+
+  const restartCoreService = async () => {
+    if (!window.confirm('¿Reiniciar el servidor integrado de ZY LOCAL? La conexión local se interrumpirá brevemente.')) return
+    setServiceControlBusy(true)
+    try {
+      await runAction('/api/admin/services/control', 'POST', { action: 'restart-core' })
+    } finally {
+      setServiceControlBusy(false)
     }
   }
 
@@ -261,7 +274,11 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
   </>
 
   const renderServices = () => <>
-    <SectionTitle title="Servicios locales" description="Estado real del proceso principal y catálogo de servicios registrados en SQLite." />
+    <SectionTitle
+      title="Servicios locales"
+      description="Estado real del proceso principal y catálogo de servicios registrados en SQLite."
+      action={isSuperAdmin && services?.actions?.restartCore ? <button type="button" disabled={serviceControlBusy} onClick={() => void restartCoreService()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"><RotateCw aria-hidden="true" size={15} className={serviceControlBusy ? 'animate-spin' : ''} />{serviceControlBusy ? 'Reiniciando…' : 'Reiniciar servidor'}</button> : undefined}
+    />
     {services?.runtime && <section className={`mb-4 rounded-xl border p-5 ${services.runtime.loopbackOnly ? 'border-emerald-400/20 bg-emerald-400/5' : 'border-amber-400/30 bg-amber-400/5'}`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -276,6 +293,13 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
       <p className={`mt-3 text-xs ${services.runtime.loopbackOnly ? 'text-emerald-200' : 'text-amber-100'}`}>
         {services.runtime.loopbackOnly ? 'Acceso limitado a este equipo mediante loopback.' : 'La dirección de escucha no es loopback. Comprueba el aislamiento de red antes de continuar.'}
       </p>
+    </section>}
+    {services?.agent && <section className="mb-4 rounded-xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h3 className="text-sm font-semibold">Agente local de Windows</h3><p className="mt-1 text-xs text-muted-foreground">Canal local firmado entre el servidor y Electron. No abre puertos de control ni acepta comandos arbitrarios.</p></div>
+        <Status value={services.agent.online ? 'running' : 'offline'} />
+      </div>
+      {services.agent.lastCommand && <p className="mt-3 text-xs text-muted-foreground">Última operación: reinicio del servidor · <Status value={services.agent.lastCommand.status} />{services.agent.lastCommand.completedAt ? ' · ' + formatDate(services.agent.lastCommand.completedAt) : ''}</p>}
     </section>}
     <TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Servicio', 'Tipo', 'Estado', 'Configuración', 'Última actividad'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{(services?.data ?? []).map((service) => <tr key={service.slug}><td className="px-4 py-3 font-medium">{service.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{service.service_type}</td><td className="px-4 py-3"><Status value={service.status} /></td><td className="px-4 py-3 text-xs text-muted-foreground">{service.local_url ?? (service.configured ? 'Configurado' : 'Sin URL')}</td><td className="px-4 py-3 text-xs text-muted-foreground">{service.last_checked_at ? formatDate(service.last_checked_at) : 'Sin comprobación'}</td></tr>)}{(services?.data ?? []).length === 0 && <EmptyRow columns={5} label="No hay servicios registrados." />}</tbody></TableWrap>
     <p className="mt-3 text-xs text-muted-foreground">{services?.actions?.reason ?? 'El panel no tiene permisos para controlar procesos externos.'}</p>
