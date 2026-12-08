@@ -325,7 +325,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
       : <p role="alert" className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-5 text-sm text-amber-100">La API respondió, pero no devolvió los datos esperados. Vuelve a comprobar y revisa los logs de Next.js.</p>}
   </>
 
-  const renderBackups = () <>
+  const renderBackups = () => <>
     <SectionTitle
       title="Respaldos de SQLite"
       description="Crea y verifica copias manuales de la base local. Solo SUPER_ADMIN puede ejecutar estas operaciones."

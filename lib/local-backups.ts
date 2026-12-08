@@ -3,11 +3,11 @@ import 'server-only'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, type Dirent } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { getDatabaseFilePath, getSQLiteDatabase } from '@/lib/db'
 
-const BACKUP_FILE_PATTERN = /^zy-local-backup-\\d{13}-[a-f0-9]{12}\\.sqlite$/
+const BACKUP_FILE_PATTERN = /^zy-local-backup-\d{13}-[a-f0-9]{12}\.sqlite$/
 const BACKUP_FORMAT = 'zy-local-sqlite-backup-v1'
 const REQUIRED_TABLES = [
   'user', 'session', 'account', 'verification', 'roles', 'permissions',
@@ -32,7 +32,7 @@ function getBackupDirectory() {
 }
 
 function isBackupFileName(value: string) {
-  return BACKUP_FILE_PATTERN.test(value) && value === value.split(/[\\\\/]/).pop()
+  return BACKUP_FILE_PATTERN.test(value) && !value.includes('/') && !value.includes(String.fromCharCode(92))
 }
 
 async function hashFile(filePath: string) {
@@ -70,7 +70,7 @@ async function readManifest(filePath: string): Promise<BackupManifest | null> {
     const manifest = value as Partial<BackupManifest>
     if (
       manifest.format !== BACKUP_FORMAT ||
-      manifest.fileName !== filePath.split(/[\\\\/]/).pop() ||
+      manifest.fileName !== basename(filePath) ||
       typeof manifest.createdAt !== 'string' ||
       typeof manifest.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(manifest.sha256) ||

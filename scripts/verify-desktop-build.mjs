@@ -89,6 +89,11 @@ async function signUp(name, username, email) {
   if (!response.ok || payload?.error) {
     throw new Error('El registro de prueba no se pudo completar (' + response.status + '): ' + JSON.stringify(payload))
   }
+  const sessionCookie = response.headers.getSetCookie()
+    .map((header) => header.split(';', 1)[0])
+    .find((cookie) => /^(?:__Secure-)?better-auth\.session_token=/.test(cookie))
+  if (!sessionCookie) throw new Error('El registro inicial no devolvió la cookie de sesión necesaria para probar el panel.')
+  return sessionCookie
 }
 
 try {
@@ -151,7 +156,7 @@ try {
   const testSuffix = crypto.randomBytes(4).toString('hex')
   const firstEmail = 'zy-local-owner-' + testSuffix + '@example.test'
   const secondEmail = 'zy-local-user-' + testSuffix + '@example.test'
-  await signUp('ZY Local Smoke Owner', 'zyowner' + testSuffix, firstEmail)
+  const ownerCookie = await signUp('ZY Local Smoke Owner', 'zyowner' + testSuffix, firstEmail)
   await signUp('ZY Local Smoke User', 'zyuser' + testSuffix, secondEmail)
 
   const databaseFile = path.join(temporaryDataDirectory, 'zy-local.sqlite')
@@ -179,7 +184,43 @@ try {
     throw new Error('El diagnóstico local no detectó la cuenta SUPER_ADMIN creada.')
   }
 
-  console.log('Verificación correcta: Next.js inició, SQLite se creó, los módulos se cargaron y el registro asignó SUPER_ADMIN/USER correctamente.')
+  const backupHeaders = { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Cookie: ownerCookie }
+  const backupCreateResponse = await fetch(baseUrl + '/api/admin/backups', {
+    method: 'POST',
+    headers: backupHeaders,
+    body: JSON.stringify({ action: 'create' }),
+    signal: AbortSignal.timeout(20000),
+  })
+  const backupCreatePayload = await backupCreateResponse.json().catch(() => null)
+  if (backupCreateResponse.status !== 201 || !backupCreatePayload?.data?.fileName) {
+    throw new Error('No se pudo crear la copia de prueba (' + backupCreateResponse.status + '): ' + JSON.stringify(backupCreatePayload))
+  }
+  if (backupCreatePayload.data.integrity !== 'ok' || !/^[a-f0-9]{64}$/.test(backupCreatePayload.data.sha256 ?? '')) {
+    throw new Error('La copia recién creada no devolvió un resultado íntegro y SHA-256 válido.')
+  }
+
+  const backupVerifyResponse = await fetch(baseUrl + '/api/admin/backups', {
+    method: 'POST',
+    headers: backupHeaders,
+    body: JSON.stringify({ action: 'verify', fileName: backupCreatePayload.data.fileName }),
+    signal: AbortSignal.timeout(20000),
+  })
+  const backupVerifyPayload = await backupVerifyResponse.json().catch(() => null)
+  if (!backupVerifyResponse.ok || backupVerifyPayload?.data?.verified !== true) {
+    throw new Error('La verificación de la copia falló (' + backupVerifyResponse.status + '): ' + JSON.stringify(backupVerifyPayload))
+  }
+
+  const backupListResponse = await fetch(baseUrl + '/api/admin/backups', {
+    headers: { Accept: 'application/json', Cookie: ownerCookie },
+    signal: AbortSignal.timeout(10000),
+  })
+  const backupListPayload = await backupListResponse.json().catch(() => null)
+  if (!backupListResponse.ok || !backupListPayload?.data?.backups?.some((item) => item.fileName === backupCreatePayload.data.fileName)) {
+    throw new Error('La copia creada no apareció en el inventario local.')
+  }
+
+  console.log('Verificación correcta: Next.js, SQLite, roles y autenticación se inicializaron.')
+  console.log('Copia SQLite: creada, inventariada y verificada mediante PRAGMA quick_check + SHA-256.')
   console.log('Tablas SQLite: ' + health.tableCount)
   console.log('Módulos activos: ' + modules.data.length)
   console.log('Runtime verificado: 127.0.0.1:' + runtime.port + ' · PID ' + runtime.processId)
