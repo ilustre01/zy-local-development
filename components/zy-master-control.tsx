@@ -116,8 +116,11 @@ function SectionTitle({ title, description, action }: { title: string; descripti
   return <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold">{title}</h2><p className="mt-1 text-sm text-muted-foreground">{description}</p></div>{action}</div>
 }
 
-export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { adminName: string; isSuperAdmin: boolean; permissions: string[] }) {
-  const [active, setActive] = useState<TabKey>('overview')
+export function ZyMasterControl({ adminName, isSuperAdmin, permissions, initialTab }: { adminName: string; isSuperAdmin: boolean; permissions: string[]; initialTab?: string }) {
+  const [active, setActive] = useState<TabKey>(() => {
+    const validTabs: TabKey[] = ['overview', 'users', 'admins', 'modules', 'services', 'applications', 'settings', 'audit', 'database', 'backups']
+    return validTabs.includes(initialTab as TabKey) ? initialTab as TabKey : 'overview'
+  })
   const [mobileNav, setMobileNav] = useState(false)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')

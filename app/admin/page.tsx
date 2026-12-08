@@ -6,7 +6,8 @@ import { ZyMasterControl } from '@/components/zy-master-control'
 
 export const dynamic = 'force-dynamic'
 
-export default async function AdminPage() {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const params = await searchParams
   let session
   try {
     session = await auth.api.getSession({ headers: await headers() })
@@ -41,7 +42,7 @@ export default async function AdminPage() {
 
     const owner = await isSuperAdmin(session.user.id)
     const permissions = await getUserPermissionKeys(session.user.id)
-    return <ZyMasterControl adminName={session.user.name || session.user.email} isSuperAdmin={owner} permissions={permissions} />
+    return <ZyMasterControl adminName={session.user.name || session.user.email} isSuperAdmin={owner} permissions={permissions} initialTab={params.tab} />
   } catch {
     return (
       <main className="grid min-h-screen place-items-center bg-background px-5 text-foreground">

@@ -84,7 +84,7 @@ export function ZyLocalDashboard() {
 
   const selectModule = (slug: string) => {
     if (slug === 'control' || slug === 'backup') {
-      window.location.href = '/admin'
+      window.location.href = slug === 'backup' ? '/admin?tab=backups' : '/admin?tab=overview'
       return
     }
     setActive(slug)
