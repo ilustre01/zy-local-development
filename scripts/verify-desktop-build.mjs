@@ -179,6 +179,98 @@ try {
     db.close()
   }
 
+  const anonymousWorkspace = await fetch(baseUrl + '/api/workspace/library')
+  if (anonymousWorkspace.status !== 401) {
+    throw new Error('La biblioteca personal permitió el acceso sin sesión.')
+  }
+
+  const ownerWorkspaceHeaders = { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Cookie: ownerCookie }
+  const ownerItemResponse = await fetch(baseUrl + '/api/workspace/library', {
+    method: 'POST',
+    headers: ownerWorkspaceHeaders,
+    body: JSON.stringify({ title: 'Documento privado de prueba', description: 'Solo visible para su propietario', category: 'Pruebas' }),
+  })
+  const ownerItemPayload = await ownerItemResponse.json().catch(() => null)
+  if (ownerItemResponse.status !== 201 || !ownerItemPayload?.data?.id) {
+    throw new Error('No se pudo guardar un elemento de la biblioteca personal: ' + JSON.stringify(ownerItemPayload))
+  }
+  const ownerItemsResponse = await fetch(baseUrl + '/api/workspace/library', {
+    headers: { Accept: 'application/json', Cookie: ownerCookie },
+  })
+  const ownerItemsPayload = await ownerItemsResponse.json().catch(() => null)
+  if (!ownerItemsResponse.ok || !ownerItemsPayload?.data?.some((item) => item.id === ownerItemPayload.data.id)) {
+    throw new Error('El propietario no pudo consultar su elemento personal.')
+  }
+  const otherUserItems = await fetch(baseUrl + '/api/workspace/library', {
+    headers: { Accept: 'application/json', Cookie: userCookie },
+  })
+  const otherUserPayload = await otherUserItems.json().catch(() => null)
+  if (!otherUserItems.ok || otherUserPayload?.data?.some((item) => item.id === ownerItemPayload.data.id)) {
+    throw new Error('Un usuario pudo consultar elementos privados de otra cuenta.')
+  }
+
+  const favoriteResponse = await fetch(baseUrl + '/api/workspace/library/' + ownerItemPayload.data.id, {
+    method: 'PATCH',
+    headers: ownerWorkspaceHeaders,
+    body: JSON.stringify({ isFavorite: true }),
+  })
+  if (!favoriteResponse.ok) throw new Error('No se pudo guardar el favorito de la biblioteca.')
+
+  const deniedCrossUserUpdate = await fetch(baseUrl + '/api/workspace/library/' + ownerItemPayload.data.id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl, Cookie: userCookie },
+    body: JSON.stringify({ title: 'No autorizado' }),
+  })
+  if (deniedCrossUserUpdate.status !== 404) {
+    throw new Error('Una cuenta distinta pudo modificar un recurso privado.')
+  }
+
+  const uploadForm = new FormData()
+  uploadForm.set('title', 'Audio de prueba')
+  uploadForm.set('category', 'Smoke test')
+  uploadForm.set('file', new Blob([new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00])], { type: 'audio/mpeg' }), 'sample.mp3')
+  const uploadResponse = await fetch(baseUrl + '/api/workspace/music', {
+    method: 'POST',
+    headers: { Origin: baseUrl, Accept: 'application/json', Cookie: ownerCookie },
+    body: uploadForm,
+  })
+  const uploadPayload = await uploadResponse.json().catch(() => null)
+  if (uploadResponse.status !== 201 || uploadPayload?.data?.kind !== 'audio' || uploadPayload?.data?.size_bytes !== 5) {
+    throw new Error('No se pudo subir un archivo privado de audio: ' + JSON.stringify(uploadPayload))
+  }
+  const downloadResponse = await fetch(baseUrl + '/api/workspace/music/' + uploadPayload.data.id + '/file', {
+    headers: { Cookie: ownerCookie },
+  })
+  const downloadedBytes = new Uint8Array(await downloadResponse.arrayBuffer())
+  if (!downloadResponse.ok || downloadedBytes.length !== 5 || downloadedBytes[0] !== 0x49) {
+    throw new Error('El archivo subido no pudo recuperarse de forma privada.')
+  }
+  const deniedDownload = await fetch(baseUrl + '/api/workspace/music/' + uploadPayload.data.id + '/file', {
+    headers: { Cookie: userCookie },
+  })
+  if (deniedDownload.status !== 404) {
+    throw new Error('Otra cuenta pudo descargar el archivo privado.')
+  }
+
+  const workspaceDelete = await fetch(baseUrl + '/api/workspace/library/' + ownerItemPayload.data.id, {
+    method: 'DELETE',
+    headers: { Origin: baseUrl, Cookie: ownerCookie },
+  })
+  if (!workspaceDelete.ok) throw new Error('No se pudo eliminar el elemento de prueba de la biblioteca.')
+  const audioDelete = await fetch(baseUrl + '/api/workspace/music/' + uploadPayload.data.id, {
+    method: 'DELETE',
+    headers: { Origin: baseUrl, Cookie: ownerCookie },
+  })
+  if (!audioDelete.ok) throw new Error('No se pudo eliminar el archivo de prueba.')
+
+  const workspaceSummary = await getJson(baseUrl + '/api/workspace/summary', {
+    headers: { Cookie: ownerCookie },
+  })
+  if (!Number.isSafeInteger(workspaceSummary.data.total) || workspaceSummary.data.total !== 0) {
+    throw new Error('El resumen de bibliotecas no se actualizó después de eliminar los elementos de prueba.')
+  }
+
+  console.log('Bibliotecas personales: CRUD, favoritos, subida/descarga y aislamiento entre cuentas verificados.')
   const verifiedHealth = await getJson(baseUrl + '/api/health')
   if (verifiedHealth.superAdminExists !== true) {
     throw new Error('El diagnóstico local no detectó la cuenta SUPER_ADMIN creada.')
