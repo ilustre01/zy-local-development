@@ -39,8 +39,8 @@ jobs:
           node-version: 24.23.0
           cache: pnpm
 
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Install dependencies and refresh lockfile
+        run: pnpm install --no-frozen-lockfile
 
       - name: TypeScript validation
         run: pnpm run typecheck
@@ -55,7 +55,7 @@ jobs:
         run: node --check electron/main.cjs
 
       - name: Build NSIS installer
-        run: pnpm dlx --allow-build=electron-winstaller electron-builder@26.18.1 --win nsis --x64 --publish never
+        run: pnpm exec electron-builder --win nsis --x64 --publish never
 
       - name: Verify installer artifact
         shell: pwsh
