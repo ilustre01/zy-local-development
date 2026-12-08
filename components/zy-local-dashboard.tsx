@@ -53,6 +53,7 @@ export function ZyLocalDashboard() {
       favorites: number
       sizeBytes: number
       modules: Record<string, { total: number; favorites: number; sizeBytes: number }>
+      recent: Array<{ id: string; module_slug: string; kind: string; title: string; category: string | null; url: string | null; original_name: string | null; created_at: string }>
     }
   }>(
     session?.user ? '/api/workspace/summary' : null,
@@ -166,6 +167,7 @@ export function ZyLocalDashboard() {
                 {moduleError && <p className="mt-3 text-xs text-amber-200">No se pudo cargar el catálogo de secciones.</p>}
                 {modulesLoading && <p className="mt-3 text-xs text-slate-500">Consultando módulos locales…</p>}
               </section>
+              {signedIn && (summary?.data.recent?.length ?? 0) > 0 && <section><div className="mb-3"><p className="text-[10px] font-semibold tracking-[.2em] text-slate-500">TU ACTIVIDAD</p><h2 className="mt-1 text-lg font-semibold">Añadidos recientemente</h2></div><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{summary!.data.recent.map((item) => { const Icon = moduleInfo[item.module_slug]?.icon ?? Boxes; return <button key={item.id} onClick={() => selectModule(item.module_slug)} className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-800 bg-[#101722] p-3 text-left hover:border-blue-400/30"><span className="grid size-9 place-items-center rounded-lg bg-blue-500/10 text-blue-200"><Icon size={16} /></span><span className="min-w-0 flex-1"><strong className="block truncate text-xs">{item.title}</strong><small className="mt-1 block text-[10px] text-slate-500">{moduleInfo[item.module_slug]?.section ?? item.module_slug} · {new Intl.DateTimeFormat('es', { dateStyle: 'medium' }).format(new Date(item.created_at))}</small></span><ArrowUpRight size={13} className="text-slate-500" /></button> })}</div></section>}
               <section className="grid gap-3 md:grid-cols-2">
                 <article className="rounded-xl border border-slate-800 bg-[#101722] p-5"><div className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={17} className="text-emerald-300" />Privacidad por cuenta</div><p className="mt-2 text-xs leading-5 text-slate-500">Cada elemento y archivo está asociado a la cuenta que lo creó. Las rutas de descarga requieren sesión y propiedad del recurso.</p></article>
                 <article className="rounded-xl border border-slate-800 bg-[#101722] p-5"><div className="flex items-center gap-2 text-sm font-semibold"><HardDrive size={17} className="text-blue-300" />Almacenamiento local</div><p className="mt-2 text-xs leading-5 text-slate-500">Los archivos se guardan en el directorio privado de datos de ZY LOCAL, no en un servicio externo.</p></article>

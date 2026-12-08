@@ -239,6 +239,18 @@ try {
   if (uploadResponse.status !== 201 || uploadPayload?.data?.kind !== 'audio' || uploadPayload?.data?.size_bytes !== 5) {
     throw new Error('No se pudo subir un archivo privado de audio: ' + JSON.stringify(uploadPayload))
   }
+  const blockedExecutableForm = new FormData()
+  blockedExecutableForm.set('title', 'Archivo no permitido')
+  blockedExecutableForm.set('file', new Blob([new Uint8Array([0x4d, 0x5a])], { type: 'application/octet-stream' }), 'blocked.exe')
+  const blockedExecutableResponse = await fetch(baseUrl + '/api/workspace/files', {
+    method: 'POST',
+    headers: { Origin: baseUrl, Accept: 'application/json', Cookie: ownerCookie },
+    body: blockedExecutableForm,
+  })
+  if (blockedExecutableResponse.status !== 400) {
+    throw new Error('El almacén personal aceptó un archivo ejecutable bloqueado.')
+  }
+
   const downloadResponse = await fetch(baseUrl + '/api/workspace/music/' + uploadPayload.data.id + '/file', {
     headers: { Cookie: ownerCookie },
   })

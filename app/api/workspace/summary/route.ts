@@ -25,6 +25,19 @@ export async function GET(request: Request) {
       'SELECT module_slug, COUNT(*) AS total, SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END) AS favorites, COALESCE(SUM(size_bytes), 0) AS size_bytes FROM workspace_items WHERE user_id = ? GROUP BY module_slug',
       [session.user.id],
     )
+    const [recent] = await getDatabasePool().execute<Array<{
+      id: string
+      module_slug: string
+      kind: string
+      title: string
+      category: string | null
+      url: string | null
+      original_name: string | null
+      created_at: string
+    }>>(
+      'SELECT id, module_slug, kind, title, category, url, original_name, created_at FROM workspace_items WHERE user_id = ? ORDER BY updated_at DESC LIMIT 8',
+      [session.user.id],
+    )
     const totals = rows.reduce((result, row) => {
       result.total += Number(row.total ?? 0)
       result.favorites += Number(row.favorites ?? 0)
@@ -41,7 +54,7 @@ export async function GET(request: Request) {
       sizeBytes: 0,
       modules: {} as Record<string, { total: number; favorites: number; sizeBytes: number }>,
     })
-    return NextResponse.json({ data: totals }, { headers: { 'Cache-Control': 'no-store' } })
+    return NextResponse.json({ data: { ...totals, recent } }, { headers: { 'Cache-Control': 'no-store' } })
   } catch {
     return NextResponse.json({ error: 'No se pudieron consultar las estadísticas del espacio.' }, { status: 503 })
   }
