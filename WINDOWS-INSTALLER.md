@@ -4,7 +4,7 @@
 
 La compilación produce un instalador NSIS x64:
 
-\`release/ZY-LOCAL-Setup-1.0.0-x64.exe\`
+`release/ZY-LOCAL-Setup-1.0.0-x64.exe`
 
 El instalador es por usuario, permite seleccionar el directorio, crea accesos directos en Inicio y en el escritorio, y no elimina los datos de usuario al desinstalar.
 
@@ -17,28 +17,28 @@ El instalador es por usuario, permite seleccionar el directorio, crea accesos di
 
 Desde la carpeta del proyecto:
 
-\`\`\`powershell
+```powershell
 corepack enable
 corepack prepare pnpm@12.3.4 --activate
 pnpm install --frozen-lockfile
 pnpm run typecheck
 pnpm run dist:win
-\`\`\`
+```
 
-El comando \`dist:win\` construye Next.js, verifica que el servidor standalone pueda arrancar y genera el instalador NSIS.
+El comando `dist:win` construye Next.js, verifica que el servidor standalone pueda arrancar y genera el instalador NSIS.
 
 ## Obtener el instalador desde GitHub
 
 1. Abre la pestaña **Actions** del repositorio.
 2. Entra en la ejecución correcta de **Windows Installer**.
-3. Descarga el artefacto \`zy-local-windows-installer-x64\`.
-4. Descomprime el ZIP y ejecuta \`ZY-LOCAL-Setup-1.0.0-x64.exe\`.
+3. Descarga el artefacto `zy-local-windows-installer-x64`.
+4. Descomprime el ZIP y ejecuta `ZY-LOCAL-Setup-1.0.0-x64.exe`.
 
 Las ejecuciones de CI guardan el instalador como artefacto durante 14 días. La compilación no publica automáticamente una versión en Releases.
 
 ## Funcionamiento y privacidad
 
-La aplicación de escritorio inicia el servidor Next.js local en una dirección de loopback (\`127.0.0.1\`) y utiliza un puerto libre elegido al iniciar. No escucha en todas las interfaces de red. El proceso del servidor se cierra al salir de la aplicación. La telemetría de Vercel fue retirada del layout.
+La aplicación de escritorio inicia el servidor Next.js local en una dirección de loopback (`127.0.0.1`) y utiliza un puerto libre elegido al iniciar. No escucha en todas las interfaces de red. El proceso del servidor se cierra al salir de la aplicación. La telemetría de Vercel fue retirada del layout.
 
 El servidor web integrado no requiere instalar Node.js en el equipo donde se ejecuta el instalador.
 
