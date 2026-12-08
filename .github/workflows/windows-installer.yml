@@ -51,6 +51,9 @@ jobs:
       - name: Smoke-test standalone server
         run: pnpm run verify:desktop
 
+      - name: Validate Electron main process syntax
+        run: node --check electron/main.cjs
+
       - name: Build NSIS installer
         run: pnpm dlx electron-builder@26.18.1 --win nsis --x64 --publish never
 
