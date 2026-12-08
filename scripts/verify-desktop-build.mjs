@@ -52,6 +52,7 @@ const child = spawn(process.execPath, [serverFile], {
     BETTER_AUTH_URL: 'http://127.0.0.1:' + port,
     BETTER_AUTH_SECRET: authSecret,
     ZY_LOCAL_DATA_DIR: temporaryDataDirectory,
+    ZY_LOCAL_RUNTIME: 'smoke-test',
   },
   windowsHide: true,
   stdio: 'ignore',
@@ -125,6 +126,19 @@ try {
   if (health.database !== 'connected') {
     throw new Error('La base SQLite no se inicializó correctamente: ' + String(health.message ?? health.database))
   }
+
+  const runtime = health.runtime
+  if (!runtime
+    || runtime.host !== '127.0.0.1'
+    || runtime.port !== port
+    || runtime.loopbackOnly !== true
+    || runtime.controller !== 'smoke-test'
+    || !Number.isSafeInteger(runtime.processId)
+    || runtime.processId <= 0
+    || !Number.isSafeInteger(runtime.uptimeSeconds)
+    || runtime.uptimeSeconds < 0) {
+    throw new Error('El diagnóstico del servidor local no coincide con el proceso de prueba: ' + JSON.stringify(runtime))
+  }
   if (!Array.isArray(health.tables) || !health.tables.includes('user') || !health.tables.includes('auth_user_roles')) {
     throw new Error('El esquema SQLite de autenticación no se creó correctamente.')
   }
@@ -168,6 +182,7 @@ try {
   console.log('Verificación correcta: Next.js inició, SQLite se creó, los módulos se cargaron y el registro asignó SUPER_ADMIN/USER correctamente.')
   console.log('Tablas SQLite: ' + health.tableCount)
   console.log('Módulos activos: ' + modules.data.length)
+  console.log('Runtime verificado: 127.0.0.1:' + runtime.port + ' · PID ' + runtime.processId)
 } finally {
   if (child.exitCode === null && !child.killed) {
     child.kill()

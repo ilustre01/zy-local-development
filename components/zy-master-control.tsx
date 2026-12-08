@@ -15,7 +15,12 @@ type AdminResponse<T> = { data: T }
 type UserRow = { id: string; name: string; email: string; status: 'active' | 'suspended'; roles: string | null; createdAt: string }
 type AdminRow = UserRow & { permissions: string | null; modules: string | null }
 type ModuleRow = { slug: string; name: string; description: string | null; is_enabled: number | boolean; sort_order: number }
-type ServiceRow = { slug: string; name: string; service_type: string; status: string; last_checked_at: string | null; configured: number }
+type ServiceRow = { slug: string; name: string; service_type: string; status: string; last_checked_at: string | null; configured: number; local_url?: string | null; process_id?: number; uptime_seconds?: number }
+type ServiceRuntime = { processId: number; uptimeSeconds: number; host: string; port: number | null; loopbackOnly: boolean; controller: 'electron' | 'node' | 'smoke-test' }
+type ServiceResponse = AdminResponse<ServiceRow[]> & {
+  runtime?: ServiceRuntime
+  actions?: { start: boolean; stop: boolean; restart: boolean; reason: string }
+}
 type AppRow = { id: number; name: string; app_type: string; url: string | null; status: string; updated_at: string }
 type Permission = string
 
@@ -129,7 +134,7 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
     getAdminJson,
   )
   const { data: modules, mutate: refreshModules } = useSWR<AdminResponse<ModuleRow[]>>(active === 'modules' || active === 'admins' ? '/api/admin/modules' : null, getAdminJson)
-  const { data: services } = useSWR<AdminResponse<ServiceRow[]>>(active === 'services' ? '/api/admin/services' : null, getAdminJson)
+  const { data: services } = useSWR<ServiceResponse>(active === 'services' ? '/api/admin/services' : null, getAdminJson)
   const { data: applications, mutate: refreshApplications } = useSWR<AdminResponse<AppRow[]>>(active === 'applications' ? '/api/admin/applications' : null, getAdminJson)
   const { data: settings, mutate: refreshSettings } = useSWR<AdminResponse<{ setting_key: string; setting_value: string | null; updated_at: string }[]>>(active === 'settings' ? '/api/admin/settings' : null, getAdminJson)
   const { data: audit } = useSWR<AdminResponse<any[]>>(active === 'audit' ? '/api/admin/audit' : null, getAdminJson)
@@ -234,10 +239,25 @@ export function ZyMasterControl({ adminName, isSuperAdmin, permissions }: { admi
     <TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Módulo', 'Descripción', 'Estado', 'Acción'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{(modules?.data ?? []).map((module) => { const enabled = module.is_enabled === true || module.is_enabled === 1; const protectedModule = ['home', 'control'].includes(module.slug); return <tr key={module.slug}><td className="px-4 py-3 font-medium">{module.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{module.description ?? '—'}</td><td className="px-4 py-3"><Status value={enabled ? 'active' : 'disabled'} /></td><td className="px-4 py-3">{can('admin.modules.manage') && <button disabled={protectedModule} onClick={() => { if (window.confirm(`${enabled ? 'Desactivar' : 'Activar'} ${module.name}?`)) void runAction('/api/admin/modules', 'PATCH', { slug: module.slug, enabled: !enabled }) }} className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40">{enabled ? 'Desactivar' : 'Activar'}</button>}</td></tr>})}</tbody></TableWrap>
   </>
 
-  const renderServices = () => <>
-    <SectionTitle title="Servicios locales" description="Estados de la tabla de servicios. Inicio, detención y reinicio requieren un agente local autenticado." />
-    <TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Servicio', 'Tipo', 'Estado', 'Configuración', 'Última actividad'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{(services?.data ?? []).map((service) => <tr key={service.slug}><td className="px-4 py-3 font-medium">{service.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{service.service_type}</td><td className="px-4 py-3"><Status value={service.status} /></td><td className="px-4 py-3 text-xs text-muted-foreground">{service.configured ? 'URL configurada' : 'Sin URL'}</td><td className="px-4 py-3 text-xs text-muted-foreground">{service.last_checked_at ? formatDate(service.last_checked_at) : 'Sin comprobación'}</td></tr>)}{(services?.data ?? []).length === 0 && <EmptyRow columns={5} label="No hay servicios registrados." />}</tbody></TableWrap>
-    <p className="mt-3 text-xs text-muted-foreground">No se emiten comandos al servidor: no existe un agente local firmado y verificable configurado.</p>
+  const renderServices = () <>
+    <SectionTitle title="Servicios locales" description="Estado real del proceso principal y catálogo de servicios registrados en SQLite." />
+    {services?.runtime && <section className={`mb-4 rounded-xl border p-5 ${services.runtime.loopbackOnly ? 'border-emerald-400/20 bg-emerald-400/5' : 'border-amber-400/30 bg-amber-400/5'}`}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">Servidor principal</h3><Status value={services.runtime.loopbackOnly ? 'running' : 'network_check_required'} /></div>
+          <p className="mt-1 text-sm text-muted-foreground">{services.runtime.controller === 'electron' ? 'Proceso Node.js supervisado por Electron' : 'Proceso Node.js local'} · PID {services.runtime.processId}</p>
+        </div>
+        <div className="grid min-w-[220px] gap-1 text-right text-xs text-muted-foreground">
+          <span>Escucha: {services.runtime.host}:{services.runtime.port ?? '—'}</span>
+          <span>Tiempo activo: {formatDuration(services.runtime.uptimeSeconds)}</span>
+        </div>
+      </div>
+      <p className={`mt-3 text-xs ${services.runtime.loopbackOnly ? 'text-emerald-200' : 'text-amber-100'}`}>
+        {services.runtime.loopbackOnly ? 'Acceso limitado a este equipo mediante loopback.' : 'La dirección de escucha no es loopback. Comprueba el aislamiento de red antes de continuar.'}
+      </p>
+    </section>}
+    <TableWrap><thead className="bg-muted/60 text-xs uppercase tracking-wide text-muted-foreground"><tr>{['Servicio', 'Tipo', 'Estado', 'Configuración', 'Última actividad'].map((heading) => <th key={heading} className="px-4 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{(services?.data ?? []).map((service) => <tr key={service.slug}><td className="px-4 py-3 font-medium">{service.name}</td><td className="px-4 py-3 text-xs text-muted-foreground">{service.service_type}</td><td className="px-4 py-3"><Status value={service.status} /></td><td className="px-4 py-3 text-xs text-muted-foreground">{service.local_url ?? (service.configured ? 'Configurado' : 'Sin URL')}</td><td className="px-4 py-3 text-xs text-muted-foreground">{service.last_checked_at ? formatDate(service.last_checked_at) : 'Sin comprobación'}</td></tr>)}{(services?.data ?? []).length === 0 && <EmptyRow columns={5} label="No hay servicios registrados." />}</tbody></TableWrap>
+    <p className="mt-3 text-xs text-muted-foreground">{services?.actions?.reason ?? 'El panel no tiene permisos para controlar procesos externos.'}</p>
   </>
 
   const renderApplications = () => <>
@@ -336,6 +356,16 @@ function EmptyRow({ columns, label }: { columns: number; label: string }) {
 function formatDate(value: string | Date) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+function formatDuration(totalSeconds: number) {
+  const seconds = Math.max(0, Math.floor(totalSeconds))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const remainder = seconds % 60
+  if (hours > 0) return `${hours} h ${minutes} min`
+  if (minutes > 0) return `${minutes} min ${remainder} s`
+  return `${remainder} s`
 }
 
 function formatBytes(bytes: number) {

@@ -132,6 +132,7 @@ async function startLocalServer() {
     BETTER_AUTH_URL: appUrl,
     BETTER_AUTH_SECRET: authSecret,
     ZY_LOCAL_DATA_DIR: databaseDirectory,
+    ZY_LOCAL_RUNTIME: 'electron',
     TZ: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   }
 

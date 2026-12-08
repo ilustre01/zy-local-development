@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server'
 import { getLocalDatabaseDiagnostics, getSQLiteDatabase } from '@/lib/db'
+import { getLocalRuntimeDiagnostics } from '@/lib/runtime'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const checkedAt = new Date().toISOString()
+  const runtime = getLocalRuntimeDiagnostics()
   try {
     const db = getSQLiteDatabase()
     const diagnostics = getLocalDatabaseDiagnostics()
@@ -41,6 +43,7 @@ export async function GET() {
         pending: [],
       },
       superAdminExists: initialized,
+      runtime,
       checkedAt,
     }
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
@@ -59,6 +62,7 @@ export async function GET() {
       missingTables: [],
       migrations: { status: 'not_checked', count: null, applied: [], pending: [] },
       superAdminExists: null,
+      runtime,
       checkedAt,
     }, { status: 503, headers: { 'Cache-Control': 'no-store' } })
   }
