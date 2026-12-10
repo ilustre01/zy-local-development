@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -8,15 +9,31 @@ const installerOutput = path.join(root, 'release', 'win-unpacked')
 const executable = path.join(installerOutput, 'ZY LOCAL.exe')
 const resourcesDirectory = path.join(installerOutput, 'resources')
 const appArchive = path.join(resourcesDirectory, 'app.asar')
-const serverFile = path.join(resourcesDirectory, 'app', 'server.js')
+const standaloneDirectory = path.join(resourcesDirectory, 'app')
+const serverFile = path.join(standaloneDirectory, 'server.js')
+const nextPackageFile = path.join(standaloneDirectory, 'node_modules', 'next', 'package.json')
 
 for (const [label, target] of [
   ['ejecutable Electron', executable],
   ['app.asar', appArchive],
   ['servidor standalone en extraResources', serverFile],
+  ['dependencia Next.js en extraResources', nextPackageFile],
 ]) {
   if (!existsSync(target)) throw new Error('Falta ' + label + ': ' + target)
 }
+
+const bundledNext = JSON.parse(readFileSync(nextPackageFile, 'utf8'))
+const runtimeRequire = createRequire(serverFile)
+let resolvedNext
+try {
+  resolvedNext = runtimeRequire.resolve('next')
+} catch (error) {
+  throw new Error('El runtime empaquetado no puede resolver require("next"): ' + String(error))
+}
+if (!existsSync(resolvedNext)) {
+  throw new Error('El punto de entrada de Next.js no existe: ' + resolvedNext)
+}
+console.log('Next.js ' + bundledNext.version + ' resuelto correctamente desde ' + resolvedNext)
 
 const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'zy-local-electron-runtime-'))
 const appData = path.join(temporaryRoot, 'Roaming')
@@ -95,7 +112,9 @@ try {
       'El EXE empaquetado no pudo iniciar correctamente. Exit=' + String(exitCode)
       + ' Signal=' + String(exitSignal)
       + '\nArchivos presentes en diagnóstico: ' + diagnosticFiles.join(', ')
-      + '\napp.asar=' + String(existsSync(appArchive)) + ' server.js=' + String(existsSync(serverFile))
+      + '\napp.asar=' + String(existsSync(appArchive))
+      + ' server.js=' + String(existsSync(serverFile))
+      + ' next/package.json=' + String(existsSync(nextPackageFile))
       + '\n--- Registro de ZY LOCAL ---\n' + (reason || '(sin registro de la aplicación)')
       + '\n--- Electron/Chromium debug ---\n' + (debugText || '(sin log interno de Electron)')
       + '\n--- stdout ---\n' + output.slice(-4000)
