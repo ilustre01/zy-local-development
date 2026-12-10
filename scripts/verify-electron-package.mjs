@@ -56,4 +56,4 @@ readArchiveEntry(mainEntry,'electron/main.cjs')
 readArchiveEntry(agentEntry,'electron/service-agent-protocol.cjs')
 
 console.log('ASAR validado: package.json, ' + packageJson.main + ' y electron/service-agent-protocol.cjs están presentes.')
-console.log('Tamaño app.asar: ' + archive.length + ' bytes; cabecera JSON: ' + headerSize + ' bytes.')
+console.log('Tamaño app.asar: ' + archive.length + ' bytes; cabecera Pickle: ' + headerPickleSize + ' bytes; JSON: ' + jsonLength + ' bytes.')
