@@ -9,7 +9,12 @@ const path = require('node:path')
 function recordEarlyStartupFailure(error) {
   const message = error instanceof Error ? (error.stack || error.message) : String(error)
   try {
-    const directory = path.join(process.env.APPDATA || app.getPath('appData'), 'ZY LOCAL')
+    const testDirectory = process.env.ZY_LOCAL_ELECTRON_SMOKE === '1'
+      ? process.env.ZY_LOCAL_TEST_USER_DATA_DIR?.trim()
+      : ''
+    const directory = testDirectory
+      ? path.resolve(testDirectory)
+      : path.join(process.env.APPDATA || app.getPath('appData'), 'ZY LOCAL')
     fs.mkdirSync(directory, { recursive: true })
     fs.appendFileSync(
       path.join(directory, 'zy-local-server.log'),
@@ -500,14 +505,26 @@ function stopLocalServer() {
   }
 }
 
-app.setPath('userData', path.join(app.getPath('appData'), APP_DATA_FOLDER))
-ensureDirectory(app.getPath('userData'))
+const smokeTestUserDataDirectory = process.env.ZY_LOCAL_ELECTRON_SMOKE === '1'
+  ? process.env.ZY_LOCAL_TEST_USER_DATA_DIR?.trim()
+  : ''
+const userDataDirectory = smokeTestUserDataDirectory
+  ? path.resolve(smokeTestUserDataDirectory)
+  : path.join(app.getPath('appData'), APP_DATA_FOLDER)
+
+// Electron requires a custom userData directory to exist before app.setPath().
+ensureDirectory(userDataDirectory)
+app.setPath('userData', userDataDirectory)
+logFile = path.join(userDataDirectory, 'zy-local-server.log')
+appendLog('\n[ZY LOCAL] Proceso principal Electron cargado. userData=' + userDataDirectory + '\n')
 
 const hasSingleInstance = app.requestSingleInstanceLock()
 
 if (!hasSingleInstance) {
+  appendLog('\n[ZY LOCAL] Ya existe otra instancia; se cierra esta instancia secundaria.\n')
   app.quit()
 } else {
+  appendLog('\n[ZY LOCAL] Bloqueo de instancia única adquirido.\n')
   app.setAppUserModelId('com.zy.local')
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null)
