@@ -500,8 +500,10 @@ function stopLocalServer() {
   }
 }
 
-app.setPath('userData', path.join(app.getPath('appData'), APP_DATA_FOLDER))
-ensureDirectory(app.getPath('userData'))
+const appDataDirectory = process.env.APPDATA?.trim() || app.getPath('appData')
+const userDataDirectory = path.join(appDataDirectory, APP_DATA_FOLDER)
+app.setPath('userData', userDataDirectory)
+ensureDirectory(userDataDirectory)
 
 const hasSingleInstance = app.requestSingleInstanceLock()
 
