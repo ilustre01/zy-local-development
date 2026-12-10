@@ -500,6 +500,9 @@ function stopLocalServer() {
   }
 }
 
+app.setPath('userData', path.join(app.getPath('appData'), APP_DATA_FOLDER))
+ensureDirectory(app.getPath('userData'))
+
 const hasSingleInstance = app.requestSingleInstanceLock()
 
 if (!hasSingleInstance) {
@@ -507,8 +510,6 @@ if (!hasSingleInstance) {
 } else {
   app.setAppUserModelId('com.zy.local')
   app.whenReady().then(() => {
-    app.setPath('userData', path.join(app.getPath('appData'), APP_DATA_FOLDER))
-    ensureDirectory(app.getPath('userData'))
     Menu.setApplicationMenu(null)
     return boot()
   }).catch(async (error) => {
