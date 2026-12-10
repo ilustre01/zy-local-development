@@ -397,6 +397,33 @@ async function createMainWindow() {
   })
 }
 
+async function verifyPackagedElectronRuntime() {
+  const healthResponse = await fetch(appUrl + '/api/health', {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10000),
+  })
+  const health = await healthResponse.json().catch(() => null)
+  if (!healthResponse.ok || health?.database !== 'connected') {
+    throw new Error('El servidor empaquetado no superó /api/health. HTTP=' + healthResponse.status + ' database=' + String(health?.database ?? 'unknown'))
+  }
+  if (
+    health?.runtime?.controller !== 'electron' ||
+    health?.runtime?.host !== APP_HOST ||
+    health?.runtime?.loopbackOnly !== true ||
+    !Number.isSafeInteger(health?.runtime?.processId)
+  ) {
+    throw new Error('El runtime del servidor empaquetado no coincide con el proceso Electron esperado: ' + JSON.stringify(health?.runtime ?? null))
+  }
+  appendLog('\nELECTRON_RUNTIME_SMOKE_OK ' + JSON.stringify({
+    controller: health.runtime.controller,
+    host: health.runtime.host,
+    port: health.runtime.port,
+    processId: health.runtime.processId,
+    database: health.database,
+    tableCount: health.tableCount,
+  }) + '\n')
+}
+
 async function boot() {
   logFile = path.join(app.getPath('userData'), 'zy-local-server.log')
   appendLog('\n[ZY LOCAL] Inicio ' + new Date().toISOString() + '\n')
@@ -404,10 +431,20 @@ async function boot() {
   try {
     await startLocalServer()
     startServiceAgent()
+    if (process.env.ZY_LOCAL_ELECTRON_SMOKE === '1') {
+      await verifyPackagedElectronRuntime()
+      app.quit()
+      return
+    }
     await createMainWindow()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     appendLog('\n[ZY LOCAL] Error de inicio: ' + message + '\n')
+    if (process.env.ZY_LOCAL_ELECTRON_SMOKE === '1') {
+      appendLog('\nELECTRON_RUNTIME_SMOKE_FAILED ' + message + '\n')
+      app.exit(1)
+      return
+    }
 
     await dialog.showMessageBox({
       type: 'error',

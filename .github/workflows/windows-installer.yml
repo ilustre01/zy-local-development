@@ -62,6 +62,9 @@ jobs:
       - name: Build NSIS installer
         run: pnpm exec electron-builder --win nsis --x64 --publish never
 
+      - name: Smoke-test packaged Electron application
+        run: node scripts/verify-electron-runtime.mjs
+
       - name: Verify installer artifact
         shell: pwsh
         run: |
