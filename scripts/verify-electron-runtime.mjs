@@ -37,6 +37,7 @@ console.log('Next.js ' + bundledNext.version + ' resuelto correctamente desde ' 
 
 const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'zy-local-electron-runtime-'))
 const appData = path.join(temporaryRoot, 'Roaming')
+const userDataDirectory = path.join(appData, 'ZY LOCAL')
 const localAppData = path.join(temporaryRoot, 'Local')
 const electronDebugLog = path.join(temporaryRoot, 'electron-debug.log')
 mkdirSync(appData, { recursive: true })
@@ -47,12 +48,13 @@ const environment = {
   APPDATA: appData,
   LOCALAPPDATA: localAppData,
   ZY_LOCAL_ELECTRON_SMOKE: '1',
+  ZY_LOCAL_TEST_USER_DATA_DIR: userDataDirectory,
   ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
   ELECTRON_ENABLE_LOGGING: '1',
   ELECTRON_LOG_FILE: electronDebugLog,
   ELECTRON_ENABLE_STACK_DUMPING: '1',
 }
-const logFile = path.join(appData, 'ZY LOCAL', 'zy-local-server.log')
+const logFile = path.join(userDataDirectory, 'zy-local-server.log')
 const timeoutMs = 90000
 let child = null
 let output = ''
