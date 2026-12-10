@@ -1,19 +1,27 @@
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 const root = process.cwd()
 const installerOutput = path.join(root, 'release', 'win-unpacked')
 const executable = path.join(installerOutput, 'ZY LOCAL.exe')
-if (!existsSync(executable)) {
-  throw new Error('No se encontró release/win-unpacked/ZY LOCAL.exe. Primero debe compilarse el paquete Electron de Windows.')
+const resourcesDirectory = path.join(installerOutput, 'resources')
+const appArchive = path.join(resourcesDirectory, 'app.asar')
+const serverFile = path.join(resourcesDirectory, 'app', 'server.js')
+
+for (const [label, target] of [
+  ['ejecutable Electron', executable],
+  ['app.asar', appArchive],
+  ['servidor standalone en extraResources', serverFile],
+]) {
+  if (!existsSync(target)) throw new Error('Falta ' + label + ': ' + target)
 }
 
 const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'zy-local-electron-runtime-'))
 const appData = path.join(temporaryRoot, 'Roaming')
 const localAppData = path.join(temporaryRoot, 'Local')
+const electronDebugLog = path.join(temporaryRoot, 'electron-debug.log')
 mkdirSync(appData, { recursive: true })
 mkdirSync(localAppData, { recursive: true })
 
@@ -23,6 +31,9 @@ const environment = {
   LOCALAPPDATA: localAppData,
   ZY_LOCAL_ELECTRON_SMOKE: '1',
   ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+  ELECTRON_ENABLE_LOGGING: '1',
+  ELECTRON_LOG_FILE: electronDebugLog,
+  ELECTRON_ENABLE_STACK_DUMPING: '1',
 }
 const logFile = path.join(appData, 'ZY LOCAL', 'zy-local-server.log')
 const timeoutMs = 90000
@@ -30,19 +41,23 @@ let child = null
 let output = ''
 let errorOutput = ''
 
+function readFileSafely(file) {
+  try { return readFileSync(file, 'utf8') } catch { return '' }
+}
+
 function readDiagnosticLog() {
-  try {
-    return readFileSync(logFile, 'utf8')
-  } catch {
-    return ''
-  }
+  return readFileSafely(logFile)
 }
 
 try {
-  child = spawn(executable, [], {
+  child = spawn(executable, [
+    '--enable-logging=file',
+    '--log-file=' + electronDebugLog,
+    '--v=1',
+  ], {
     cwd: installerOutput,
     env: environment,
-    windowsHide: true,
+    windowsHide: false,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
@@ -73,10 +88,16 @@ try {
     const reason = log.includes('ELECTRON_RUNTIME_SMOKE_FAILED')
       ? log.slice(log.lastIndexOf('ELECTRON_RUNTIME_SMOKE_FAILED'))
       : log.slice(-12000)
+    const debugText = readFileSafely(electronDebugLog).slice(-12000)
+    let diagnosticFiles = []
+    try { diagnosticFiles = readdirSync(temporaryRoot, { withFileTypes: true }).map((entry) => entry.name) } catch { /* Best effort listing. */ }
     throw new Error(
       'El EXE empaquetado no pudo iniciar correctamente. Exit=' + String(exitCode)
       + ' Signal=' + String(exitSignal)
+      + '\nArchivos presentes en diagnóstico: ' + diagnosticFiles.join(', ')
+      + '\napp.asar=' + String(existsSync(appArchive)) + ' server.js=' + String(existsSync(serverFile))
       + '\n--- Registro de ZY LOCAL ---\n' + (reason || '(sin registro de la aplicación)')
+      + '\n--- Electron/Chromium debug ---\n' + (debugText || '(sin log interno de Electron)')
       + '\n--- stdout ---\n' + output.slice(-4000)
       + '\n--- stderr ---\n' + errorOutput.slice(-4000),
     )

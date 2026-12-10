@@ -3,9 +3,40 @@
 const { app, BrowserWindow, dialog, Menu, shell, utilityProcess } = require('electron')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
-const { verifySignedServiceAgentCommand } = require('./service-agent-protocol.cjs')
 const net = require('node:net')
 const path = require('node:path')
+
+function recordEarlyStartupFailure(error) {
+  const message = error instanceof Error ? (error.stack || error.message) : String(error)
+  try {
+    const directory = path.join(process.env.APPDATA || app.getPath('appData'), 'ZY LOCAL')
+    fs.mkdirSync(directory, { recursive: true })
+    fs.appendFileSync(
+      path.join(directory, 'zy-local-server.log'),
+      '\n[ZY LOCAL] Error crítico antes de iniciar el servidor: ' + message + '\n',
+      'utf8',
+    )
+  } catch {
+    // Keep the original fatal error visible even if the diagnostic file cannot be written.
+  }
+  try {
+    dialog.showErrorBox('Error al cargar ZY LOCAL', message)
+  } catch {
+    // The app may not have reached Electron's ready state yet.
+  }
+}
+
+process.on('uncaughtException', (error) => {
+  recordEarlyStartupFailure(error)
+  app.exit(1)
+})
+
+process.on('unhandledRejection', (reason) => {
+  recordEarlyStartupFailure(reason)
+  app.exit(1)
+})
+
+const { verifySignedServiceAgentCommand } = require('./service-agent-protocol.cjs')
 
 let serverProcess = null
 let serverHasExited = false
