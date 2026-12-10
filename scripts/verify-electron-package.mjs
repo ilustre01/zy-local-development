@@ -5,13 +5,31 @@ const archivePath = path.join(process.cwd(), 'release', 'win-unpacked', 'resourc
 const archive = readFileSync(archivePath)
 if (archive.length < 16) throw new Error('app.asar está vacío o truncado.')
 
-const pickleSize = archive.readUInt32LE(0)
-const headerSize = archive.readUInt32LE(4)
-if (pickleSize !== 4 || headerSize <= 0 || 8 + headerSize > archive.length) {
-  throw new Error('La cabecera de app.asar no tiene un formato válido.')
+const sizePickleLength = archive.readUInt32LE(0)
+const headerPickleSize = archive.readUInt32LE(4)
+if (
+  sizePickleLength !== 4 ||
+  headerPickleSize < 8 ||
+  8 + headerPickleSize > archive.length
+) {
+  throw new Error('La cabecera Pickle de app.asar no tiene un formato válido.')
 }
 
-const header = JSON.parse(archive.subarray(8, 8 + headerSize).toString('utf8'))
+// ASAR stores the JSON header in a second Pickle: an 8-byte Pickle prefix
+// (payload size + string length) precedes the JSON, so it starts at byte 16.
+const headerPayloadSize = archive.readUInt32LE(8)
+const jsonLength = archive.readUInt32LE(12)
+const jsonStart = 16
+const jsonEnd = jsonStart + jsonLength
+if (
+  headerPayloadSize !== headerPickleSize - 4 ||
+  jsonLength <= 0 ||
+  jsonEnd > 8 + headerPickleSize
+) {
+  throw new Error('Las longitudes de la cabecera ASAR no son coherentes.')
+}
+const header = JSON.parse(archive.subarray(jsonStart, jsonEnd).toString('utf8'))
+const dataStart = 8 + headerPickleSize
 const files = header?.files
 const packageEntry = files?.['package.json']
 const electronFolder = files?.electron?.files
@@ -22,7 +40,7 @@ function readArchiveEntry(entry, label) {
   if (!entry || typeof entry.size !== 'number' || typeof entry.offset !== 'string') {
     throw new Error('Falta ' + label + ' dentro de app.asar.')
   }
-  const start = 8 + headerSize + Number(entry.offset)
+  const start = dataStart + Number(entry.offset)
   const end = start + entry.size
   if (!Number.isSafeInteger(start) || start < 0 || end > archive.length) {
     throw new Error('La entrada ' + label + ' apunta fuera del archivo.')
