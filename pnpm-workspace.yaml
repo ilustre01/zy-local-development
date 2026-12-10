@@ -1,5 +1,8 @@
 pmOnFail: ignore
 
+allowBuilds:
+  'electron-winstaller@5.4.0': true
+
 minimumReleaseAgeExclude:
   - '@next/*'
   - next
