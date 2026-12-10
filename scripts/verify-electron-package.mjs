@@ -1,7 +1,24 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 
-const archivePath = path.join(process.cwd(), 'release', 'win-unpacked', 'resources', 'app.asar')
+const releaseDirectory = path.join(process.cwd(), 'release', 'win-unpacked')
+const resourcesDirectory = path.join(releaseDirectory, 'resources')
+const archivePath = path.join(resourcesDirectory, 'app.asar')
+const standaloneDirectory = path.join(resourcesDirectory, 'app')
+const serverFile = path.join(standaloneDirectory, 'server.js')
+const nextPackagePath = path.join(standaloneDirectory, 'node_modules', 'next', 'package.json')
+
+for (const [label, target] of [
+  ['app.asar', archivePath],
+  ['servidor Next.js standalone', serverFile],
+  ['package.json de Next.js dentro de resources/app/node_modules', nextPackagePath],
+]) {
+  if (!existsSync(target)) {
+    throw new Error('Falta ' + label + ': ' + target + '. El instalador no se debe publicar.')
+  }
+}
+
 const archive = readFileSync(archivePath)
 if (archive.length < 16) throw new Error('app.asar está vacío o truncado.')
 
@@ -45,15 +62,36 @@ function readArchiveEntry(entry, label) {
   if (!Number.isSafeInteger(start) || start < 0 || end > archive.length) {
     throw new Error('La entrada ' + label + ' apunta fuera del archivo.')
   }
-  return archive.subarray(start,end)
+  return archive.subarray(start, end)
 }
 
-const packageJson = JSON.parse(readArchiveEntry(packageEntry,'package.json').toString('utf8'))
+const packageJson = JSON.parse(readArchiveEntry(packageEntry, 'package.json').toString('utf8'))
 if (packageJson.main !== 'electron/main.cjs') {
   throw new Error('El punto de entrada del paquete es inesperado: ' + String(packageJson.main))
 }
-readArchiveEntry(mainEntry,'electron/main.cjs')
-readArchiveEntry(agentEntry,'electron/service-agent-protocol.cjs')
+readArchiveEntry(mainEntry, 'electron/main.cjs')
+readArchiveEntry(agentEntry, 'electron/service-agent-protocol.cjs')
 
-console.log('ASAR validado: package.json, ' + packageJson.main + ' y electron/service-agent-protocol.cjs están presentes.')
+const nextPackage = JSON.parse(readFileSync(nextPackagePath, 'utf8'))
+const expectedNextVersion = packageJson.dependencies?.next
+if (expectedNextVersion && nextPackage.version !== expectedNextVersion) {
+  throw new Error(
+    'La versión de Next.js empaquetada (' + nextPackage.version +
+    ') no coincide con package.json (' + expectedNextVersion + ').'
+  )
+}
+
+const runtimeRequire = createRequire(serverFile)
+let resolvedNext
+try {
+  resolvedNext = runtimeRequire.resolve('next')
+} catch (error) {
+  throw new Error('El servidor empaquetado no puede resolver require("next"): ' + String(error))
+}
+if (!existsSync(resolvedNext)) {
+  throw new Error('El punto de entrada resuelto de Next.js no existe: ' + resolvedNext)
+}
+
+console.log('ASAR validado: package.json, ' + packageJson.main + ' y el agente local están presentes.')
+console.log('Dependencia Next.js comprobada en el paquete instalado: ' + nextPackage.version + ' (' + resolvedNext + ').')
 console.log('Tamaño app.asar: ' + archive.length + ' bytes; cabecera Pickle: ' + headerPickleSize + ' bytes; JSON: ' + jsonLength + ' bytes.')
